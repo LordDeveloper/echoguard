@@ -110,7 +110,7 @@ Run `echoguard` as root to open the full-screen menu.
 
 The logo, version, GitHub repository, daemon status and active tunnel count remain visible across internal screens. The UI adapts to terminal size, with a compact header on short terminals.
 
-**Keyboard controls:** use arrow keys to select, Enter to confirm and Esc to return. Destructive actions use an explicit confirmation with Cancel selected by default. In the invitation editor, paste the complete link, use arrow keys to inspect it and Ctrl+U to clear it. Setup Link supports **C** for full-link copy (if the terminal accepts OSC 52) and **W** for a wrapped preview.
+**Keyboard controls:** use arrow keys to select, Enter to confirm and Esc to return. Destructive actions use an explicit confirmation with Cancel selected by default. In the invitation editor, paste the complete link, use arrow keys to inspect it and Ctrl+U to clear it. Setup Link displays the entire invitation in wrapped, undecorated lines by default when it fits. Select and copy the link text manually, or press **P** to exit the menu and print the entire invitation as one logical line in the normal terminal. Scroll with the arrow keys if it is longer than the viewport. The optional **C** action depends on terminal OSC 52 support.
 
 Internal actions remain inside the TUI; an external editor such as Nano requires a terminal handoff.
 

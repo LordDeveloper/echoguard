@@ -43,7 +43,7 @@ var actions=[]item{
 }
 type tick time.Time
 type returned struct{err error; update bool; deleted,kind,output string}
-type Model struct{Cursor,Page,TunnelCursor,ActionCursor,Width,Height,StatusOffset,StatusBack,ConfirmOffset int;Dir,Runtime,Version,Name string;States []engine.State;Err string; ConfirmTitle string; ConfirmArgs []string; ConfirmYes,Updated,DaemonAvailable bool; PendingDeletes map[string]bool; Form *wizard; FormKind string; Link *linkView; Busy bool; OutputTitle,Output,SecretLink string; OutputOffset int; Diagnostics []DiagnosticSection; PortArgs []string; JoinStage int; JoinStarted time.Time}
+type Model struct{Cursor,Page,TunnelCursor,ActionCursor,Width,Height,StatusOffset,StatusBack,ConfirmOffset int;Dir,Runtime,Version,Name string;States []engine.State;Err string; ConfirmTitle string; ConfirmArgs []string; ConfirmYes,Updated,DaemonAvailable bool; PendingDeletes map[string]bool; Form *wizard; FormKind string; Link *linkView; Busy bool; OutputTitle,Output,SecretLink,PrintLink string; OutputOffset int; Diagnostics []DiagnosticSection; PortArgs []string; JoinStage int; JoinStarted time.Time}
 func refresh()tea.Cmd{return tea.Tick(time.Second,func(t time.Time)tea.Msg{return tick(t)})}
 func (m Model) Init()tea.Cmd{return refresh()}
 func (m *Model) reload(){
@@ -101,7 +101,7 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
   key:=v.String()
   if key=="ctrl+c"{if m.Busy{return m,nil};return m,tea.Quit}
   if m.Busy{return m,nil}
-  if tooSmall(m.Width,m.bodyHeight())&&key!="esc"{return m,nil}
+  if tooSmall(m.Width,m.bodyHeight())&&key!="esc"&&!(m.Link!=nil&&(key=="p"||key=="P")){return m,nil}
   if m.Form!=nil{
    next,_:=m.Form.Update(v);w:=next.(wizard)
    if w.cancelled||w.done{if w.cancelled{m.SecretLink=""};return m.finishForm(w)}
@@ -109,7 +109,7 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
   }
   if m.Link!=nil{
    if key=="esc"||key=="enter"||key=="q"{m.Link=nil;return m,nil}
-   link:=*m.Link;link.height=m.bodyHeight();next,cmd:=link.Update(v);updated:=next.(linkView);m.Link=&updated;return m,cmd
+   link:=*m.Link;link.height=m.bodyHeight();next,cmd:=link.Update(v);updated:=next.(linkView);m.Link=&updated;if updated.printRequest{m.PrintLink=updated.link;return m,tea.Quit};return m,cmd
   }
   if m.OutputTitle!=""{
    switch key{case "esc","enter","q","0":m.OutputTitle="";m.Output="";m.Diagnostics=nil;m.OutputOffset=0;m.Err="";case "up","k":m.OutputOffset--;case "down","j":m.OutputOffset++;case "pgup":m.OutputOffset-=m.statusLimit();case "pgdown":m.OutputOffset+=m.statusLimit()}
@@ -168,7 +168,7 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
 }
 func(m Model)View()string{
  header,h:=m.dashboard().layout(m.Width,m.Height)
- if tooSmall(m.Width,h){return header+resizeNotice(m.Width)};return header+m.bodyView(h)
+ if tooSmall(m.Width,h){notice:=resizeNotice(m.Width);if m.Link!=nil{notice+="\n"+grey.Render(clipCell("P Print full link",contentWidth(m.Width)))};return header+notice};return header+m.bodyView(h)
 }
 func(m Model)bodyView(h int)string{
  if m.Busy&&m.JoinStage>0{return m.joinView()}
@@ -221,4 +221,4 @@ func(m Model)confirmView()string{
 }
 func (m Model) confirmLimit()int{if m.Height==0{return 100};n:=m.bodyHeight()-6;if n<1{n=1};return n}
 var ErrUpdated=errors.New("update completed; reopen menu")
-func Run(dir,runtime,version string)error{m:=Model{Dir:dir,Runtime:runtime,Version:version};m.reload();out,e:=tea.NewProgram(m,tea.WithAltScreen()).Run();if e!=nil{return e};if result,ok:=out.(Model);ok&&result.Updated{return ErrUpdated};return nil}
+func Run(dir,runtime,version string)error{m:=Model{Dir:dir,Runtime:runtime,Version:version};m.reload();out,e:=tea.NewProgram(m,tea.WithAltScreen()).Run();if e!=nil{return e};if result,ok:=out.(Model);ok{if result.Updated{return ErrUpdated};if result.PrintLink!=""{fmt.Println(result.PrintLink)}};return nil}

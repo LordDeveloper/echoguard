@@ -37,9 +37,16 @@ func TestJoinProgressReceivesStages(t *testing.T){
  got=out.(Model)
  if got.Busy||got.JoinStage!=0||got.OutputTitle!="Join result"{t.Fatal("progress not completed")}
 }
-func TestSetupWrapShowsCompleteLink(t *testing.T){
+func TestSetupShowsCompleteLink(t *testing.T){
  link:=testInvitation(t)
  m:=linkView{link:link,width:80,height:20}
- out,_:=m.Update(tea.KeyMsg{Type:tea.KeyRunes,Runes:[]rune("w")});m=out.(linkView)
- if !m.wrapped||!strings.Contains(m.View(),link[len(link)-20:]){t.Fatal("full preview missing")}
+ if !strings.Contains(strings.ReplaceAll(m.View(),"\n",""),link){t.Fatal("full preview missing")}
+}
+func TestSetupLongLinkScrollKeepsChunkBoundaries(t *testing.T){
+ link:="echoguard://"+strings.Repeat("abcde",200)
+ m:=linkView{link:link,width:40,height:10}
+ out,_:=m.Update(tea.KeyMsg{Type:tea.KeyEnd});m=out.(linkView)
+ if m.offset%m.span()!=0||!strings.Contains(m.View(),link[len(link)-10:]){t.Fatal("end must show final wrapped row")}
+ out,_=m.Update(tea.KeyMsg{Type:tea.KeyHome});m=out.(linkView)
+ if m.offset!=0||!strings.Contains(m.View(),link[:38]){t.Fatal("home must show first row")}
 }

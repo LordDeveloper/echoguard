@@ -187,41 +187,70 @@ func PromptLink(dashboard ...Dashboard)(string,error){
 func ConfirmExit(dashboard ...Dashboard)(bool,error){
  v,e:=runWizard(wizard{title:"Join tunnel",fields:[]field{{title:"Allow Internet exit (SNAT + IPv4 forwarding)?",hint:"yes",choices:[]choice{{"yes","Enabled"},{"no","Disabled"}}}}},dashboard...);if e!=nil{return false,e};return v[0]=="yes",nil
 }
-type linkView struct{ name,link,notice string; width,height,offset int; wrapped bool; dashboard *Dashboard }
+type linkView struct{ name,link,notice string; width,height,offset int; printRequest bool; dashboard *Dashboard }
 type clipboardResult struct{ err error }
 func (m linkView) Init()tea.Cmd{return nil}
 func (m linkView) span()int{w:=contentWidth(m.width);if w<1{w=1};return w}
-func (m linkView) visibleSpan()int{if !m.wrapped{return m.span()};h:=m.height;if m.dashboard!=nil{_,h=m.dashboard.layout(m.width,m.height)};rows:=h-7;if h==0{rows=10};if rows<1{rows=1};return rows*m.span()}
+func (m linkView) visibleRows()int{
+ h:=m.height;if m.dashboard!=nil{_,h=m.dashboard.layout(m.width,m.height)}
+ // Page heading (2), instructions (1), count (1), footer (1).
+ if h==0{return (len(m.link)+m.span()-1)/m.span()+1}
+ rows:=h-5;if rows<1{rows=1};return rows
+}
+func (m linkView) maxOffset()int{
+ total:=(len(m.link)+m.span()-1)/m.span()
+ remaining:=total-m.visibleRows();if remaining<0{remaining=0}
+ return remaining*m.span()
+}
+func (m linkView) clampedOffset()int{
+ start:=m.offset;if start<0{start=0}
+ start=start/m.span()*m.span()
+ if max:=m.maxOffset();start>max{start=max}
+ return start
+}
 func (m linkView) Update(msg tea.Msg)(tea.Model,tea.Cmd){
  switch v:=msg.(type){
  case tea.WindowSizeMsg:m.width=v.Width;m.height=v.Height
- case clipboardResult:if v.err!=nil{m.notice="Clipboard request failed: "+v.err.Error()}else{m.notice="Full link sent to clipboard (requires terminal OSC 52 support)."}
+ case clipboardResult:if v.err!=nil{m.notice="Clipboard request failed. Use P or select text manually."}else{m.notice="If clipboard is empty, use P to print the entire link."}
  case tea.KeyMsg:
   switch v.String(){
   case "esc","enter","q","ctrl+c":return m,tea.Quit
-  case "w","W":m.wrapped=!m.wrapped;m.offset=0
-  case "right","down":if m.wrapped{m.offset+=m.span()}else{m.offset+=m.span()/2+1}
-  case "left","up":if m.wrapped{m.offset-=m.span()}else{m.offset-=m.span()/2+1}
+  case "p","P":m.printRequest=true;return m,tea.Quit
+  case "right","down":m.offset+=m.span()
+  case "left","up":m.offset-=m.span()
+  case "pgdown":m.offset+=m.visibleRows()*m.span()
+  case "pgup":m.offset-=m.visibleRows()*m.span()
   case "home":m.offset=0
-  case "end":m.offset=len(m.link)
+  case "end":m.offset=m.maxOffset()
   case "c","C":
    link:=m.link;return m,func()tea.Msg{_,e:=fmt.Fprint(os.Stdout,"\x1b]52;c;"+base64.StdEncoding.EncodeToString([]byte(link))+"\x07");return clipboardResult{e}}
   }
  }
- if max:=len(m.link)-m.visibleSpan();m.offset>max{m.offset=max};if m.offset<0{m.offset=0}
+ m.offset=m.clampedOffset()
  return m,nil
 }
 func (m linkView) View()string{
  if m.dashboard==nil{return m.bodyView()}
  header,h:=m.dashboard.layout(m.width,m.height);m.height=h;m.dashboard=nil
- if tooSmall(m.width,h){return header+resizeNotice(m.width)};return header+m.bodyView()
+ if tooSmall(m.width,h){return header+resizeNotice(m.width)+"\n"+grey.Render(clipCell("P Print full link",contentWidth(m.width)))};return header+m.bodyView()
 }
 func (m linkView) bodyView()string{
- var b strings.Builder;w:=contentWidth(m.width);compactHeader(&b,w,"SetUp Link — "+m.name);b.WriteString(yellow.Render(clipCell("Private invitation • valid for 24 hours",w))+"\n"+grey.Render(clipCell("Paste on server B in Join tunnel.",w))+"\n")
- span:=m.visibleSpan();start:=m.offset;if max:=len(m.link)-span;start>max{start=max};if start<0{start=0};end:=start+span;if end>len(m.link){end=len(m.link)}
- if m.wrapped{for i:=start;i<end;i+=m.span(){j:=i+m.span();if j>end{j=end};b.WriteString(cyan.Render(m.link[i:j])+"\n")}}else{b.WriteString(cyan.Render(m.link[start:end])+"\n")}
- b.WriteString(grey.Render(clipCell(fmt.Sprintf("Characters %d–%d / %d",start+1,end,len(m.link)),w))+"\n")
- if m.notice!=""&&!m.wrapped{lines:=wrapStatus([]string{m.notice},w);max:=m.height-7;if m.height==0{max=len(lines)};if max<0{max=0};if len(lines)>max{lines=lines[:max]};writeLines(&b,lines)}
- b.WriteString(grey.Render(clipCell("C Copy full link   W Wrap   Arrows Scroll   Esc Back",w)));return b.String()
+ var b strings.Builder;w:=contentWidth(m.width);compactHeader(&b,w,"SetUp Link — "+m.name)
+ b.WriteString(yellow.Render(clipCell("Private (24h) · Select every link line and paste on B",w))+"\n")
+ start:=m.clampedOffset();end:=start+m.visibleRows()*m.span();if end>len(m.link){end=len(m.link)}
+ // Plain contiguous chunks: no prefixes, ellipses, or decoration inside
+ // the invitation. The receiver normalizes the copied line breaks.
+ for i:=start;i<end;i+=m.span(){j:=i+m.span();if j>end{j=end};b.WriteString(m.link[i:j]+"\n")}
+ count:=fmt.Sprintf("Characters %d–%d / %d",start+1,end,len(m.link))
+ if start==0&&end==len(m.link){count=fmt.Sprintf("Full link · %d characters",len(m.link))}
+ b.WriteString(grey.Render(clipCell(count,w))+"\n")
+ help:="P Print full line / exit   ↑/↓ Scroll   Esc Back"
+ if m.notice!=""{help=m.notice+" | P Print"}
+ b.WriteString(grey.Render(clipCell(help,w)));return b.String()
 }
-func ShowLink(name,link string,dashboard ...Dashboard)error{m:=linkView{name:name,link:link};if len(dashboard)>0{m.dashboard=&dashboard[0]};_,e:=tea.NewProgram(m,tea.WithAltScreen()).Run();return e}
+func ShowLink(name,link string,dashboard ...Dashboard)error{
+ m:=linkView{name:name,link:link};if len(dashboard)>0{m.dashboard=&dashboard[0]}
+ out,e:=tea.NewProgram(m,tea.WithAltScreen()).Run();if e!=nil{return e}
+ if result,ok:=out.(linkView);ok&&result.printRequest{fmt.Println(result.link)}
+ return nil
+}
