@@ -2,7 +2,7 @@ name: Release
 on:
   push:
     branches: [master, main]
-    paths: ['VERSION', '.github/workflows/release.yml', 'scripts/build-backend.sh']
+    paths: ['VERSION', '.github/workflows/release.yml', 'scripts/build-backend.sh', 'scripts/build-checksum.sh']
     tags: ['v*']
   workflow_dispatch:
 permissions:
@@ -67,6 +67,11 @@ jobs:
           bundle/echoguard --version
       - name: Build Tutu eBPF backend
         run: bash scripts/build-backend.sh bundle
+      - name: Build exact-kernel checksum modules
+        env:
+          DISTRO: ${{ matrix.distro.name }}
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/build-checksum.sh bundle "$DISTRO" "$ARCH"
       - name: Validate binaries
         run: |
           test -x bundle/echoguard

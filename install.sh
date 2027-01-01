@@ -18,11 +18,64 @@ case "$os_id:$os_version_id" in
  debian:13) distro=debian13;;
  *) echo "Unsupported distribution: $os_id $os_version_id. Available: Ubuntu 22.04/24.04/26.04, Debian 12/13."; exit 1;;
 esac
-# Use prebuilt binaries; build the kernel-specific checksum module locally via DKMS.# Never compile on the target server.
+# Prefer CI-built binaries and exact-kernel checksum modules. DKMS is a fallback.
 
+apt_updated=0
+ensure_packages() {
+ local pkg
+ local -a missing=()
+ for pkg in "$@"; do
+  if [[ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null || true)" != installed ]]; then
+   missing+=("$pkg")
+  fi
+ done
+ if (( ${#missing[@]} == 0 )); then return 0; fi
+ if [[ "$apt_updated" == 0 ]]; then
+  apt-get update || return 1
+  apt_updated=1
+ fi
+ DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
+}
 install_deps() {
- apt-get update
- DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl tar wireguard-tools iproute2 ethtool nftables iptables procps
+ ensure_packages ca-certificates curl tar wireguard-tools iproute2 ethtool nftables iptables procps kmod
+}
+
+activate_checksum_fixup() {
+ if [[ ! -d /sys/module/tutu_csum_fixup ]]; then
+  modprobe tutu_csum_fixup force_sw_checksum=1 || return 1
+ fi
+ if [[ -w /sys/module/tutu_csum_fixup/parameters/force_sw_checksum ]]; then
+  echo 1 > /sys/module/tutu_csum_fixup/parameters/force_sw_checksum || return 1
+ fi
+ [[ "$(cat /sys/module/tutu_csum_fixup/parameters/force_sw_checksum 2>/dev/null)" == 1 ]] || return 1
+ mkdir -p /etc/modules-load.d /etc/modprobe.d || return 1
+ printf '%s\n' tutu_csum_fixup > /etc/modules-load.d/echoguard-checksum.conf || return 1
+ printf '%s\n' 'options tutu_csum_fixup force_sw_checksum=1' > /etc/modprobe.d/echoguard-checksum.conf || return 1
+}
+
+try_prebuilt_checksum() {
+ local kernel="$1" module dest magic
+ module="$tmp/bundle/checksum-modules/$kernel/tutu_csum_fixup.ko"
+ [[ -f "$module" ]] || return 1
+ magic="$(modinfo -F vermagic "$module" 2>/dev/null)" || return 1
+ [[ "${magic%% *}" == "$kernel" ]] || return 1
+ dest="/lib/modules/$kernel/updates/echoguard/tutu_csum_fixup.ko"
+ # Never overwrite an existing module (including a DKMS or external install).
+ [[ ! -e "$dest" ]] || return 1
+ install -D -m 644 "$module" "$dest" || return 1
+ if depmod -a "$kernel" && activate_checksum_fixup; then
+  echo "Tutu checksum fixup installed from the CI bundle (no build required)."
+  return 0
+ fi
+ # If the kernel rejects the unsigned module or incompatible ABI, remove only
+ # the file just created. Never unload an already-running module.
+ if [[ -d /sys/module/tutu_csum_fixup ]]; then
+  echo "Checksum module loaded but runtime verification failed." >&2
+  return 1
+ fi
+ rm -f "$dest"
+ depmod -a "$kernel" || true
+ return 1
 }
 
 install_checksum_fixup() (
@@ -33,12 +86,30 @@ install_checksum_fixup() (
 
  echo "Installing Tutu checksum fixup for kernel $kernel..."
 
- # Install kernel-specific build dependencies.
- apt-get update || return 1
-
- DEBIAN_FRONTEND=noninteractive apt-get install -y \
-  --no-install-recommends \
-  build-essential dkms "linux-headers-$kernel" || return 1
+ # Reuse an existing module, without installing compilers or headers.
+ if [[ -d /sys/module/tutu_csum_fixup ]]; then
+  activate_checksum_fixup || return 1
+  echo "Existing Tutu checksum fixup is loaded and verified."
+  return 0
+ fi
+ if modinfo -k "$kernel" tutu_csum_fixup >/dev/null 2>&1; then
+  if activate_checksum_fixup; then
+   echo "Existing Tutu checksum fixup activated."
+   return 0
+  fi
+  # The existing module is not ours to overwrite.
+  echo "Existing checksum module could not be activated." >&2
+  return 1
+ fi
+ if try_prebuilt_checksum "$kernel"; then return 0; fi
+ if [[ -d /sys/module/tutu_csum_fixup ]]; then return 1; fi
+ # Custom/older kernels or a signature rejection need a local DKMS build.
+ if [[ "${ECHOGUARD_NO_DKMS:-0}" == 1 ]]; then
+  echo "No loadable prebuilt module for $kernel; local DKMS build disabled." >&2
+  return 1
+ fi
+ echo "Prebuilt checksum module unavailable for $kernel; using DKMS fallback."
+ ensure_packages build-essential dkms "linux-headers-$kernel" || return 1
 
  # Verify kernel headers.
  if [[ ! -d "/lib/modules/$kernel/build" ]];then
@@ -101,30 +172,7 @@ install_checksum_fixup() (
 
  depmod -a "$kernel" || return 1
 
- # Load the module without restarting Tutu.
- if [[ ! -d /sys/module/tutu_csum_fixup ]];then
-  modprobe tutu_csum_fixup force_sw_checksum=1 || return 1
- fi
-
- # Repair the runtime parameter without unloading the module.
- if [[ -w /sys/module/tutu_csum_fixup/parameters/force_sw_checksum ]];then
-  echo 1 > /sys/module/tutu_csum_fixup/parameters/force_sw_checksum || return 1
- fi
-
- # Verify the runtime configuration.
- if [[ "$(cat /sys/module/tutu_csum_fixup/parameters/force_sw_checksum 2>/dev/null)" != 1 ]];then
-  echo "Checksum fixup runtime verification failed." >&2
-  return 1
- fi
-
- # Configure boot persistence.
- mkdir -p /etc/modules-load.d /etc/modprobe.d || return 1
-
- printf '%s\n' 'tutu_csum_fixup' \
-  > /etc/modules-load.d/echoguard-checksum.conf || return 1
-
- printf '%s\n' 'options tutu_csum_fixup force_sw_checksum=1' \
-  > /etc/modprobe.d/echoguard-checksum.conf || return 1
+ activate_checksum_fixup || return 1
 
  echo "Tutu checksum fixup installed and loaded successfully."
 )
@@ -244,15 +292,13 @@ if ! systemctl restart echoguard.service;then
  if [[ -f /usr/local/sbin/echoguard.previous ]];then mv -f /usr/local/sbin/echoguard.previous /usr/local/sbin/echoguard;systemctl restart echoguard.service || true;fi
  echo "Service failed; inspect journalctl -u echoguard.service";exit 1
 fi
-echo "Installed successfif [[ "$checksum_fixup_ok" == 1 ]];then
+echo "Installed successfully."
+if [[ "$checksum_fixup_ok" == 1 ]]; then
  echo "Checksum fixup: installed and active."
 else
  echo "Checksum fixup: not verified; run echoguard doctor."
 fi
-
-echo "The daemon manages scoped per-tunnel UDP INPUT rules; no firewall rules are flushed, and no offloading or default route settings are changed by the installer."ully."
-echo "Checksum fixup is kernel-specific; run echoguard doctor. The daemon manages scoped per-tunnel UDP INPUT rules; no firewall rules are flushed, and no offloading or default route settings are changed by the installer."
-
+echo "The daemon manages scoped per-tunnel UDP INPUT rules; no firewall rules are flushed, and no offloading or default route settings are changed by the installer."
 
 # New TUI updater re-executes the binary itself once its terminal is restored.
 # Direct installations and pre-handoff updaters open the installed menu here.

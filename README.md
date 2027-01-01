@@ -295,7 +295,7 @@ Use **Diagnose → WireGuard input firewall** to check whether the rule is prese
 - Existing unrelated routes, firewall rules, TC filters and peer UIDs are never deliberately replaced. Orderly shutdown removes owned resources; pre-existing shared Tutu programs and mappings are retained.
 - A killed daemon or kernel cleanup failure may leave stale resources requiring manual cleanup. No broad flushes are performed.
 - WireGuard configuration is staged in a mode-0600 temporary file in `/etc/wireguard` to accommodate AppArmor and removed after application. EchoGuard does not disable AppArmor or overwrite existing WireGuard configurations.
-- The optional kernel-specific Tutu checksum module is not bundled for every kernel. EchoGuard reports availability; it does not automatically modify NIC offloading or install DKMS.
+- The Tutu checksum fixup is kernel-specific. The installer reuses a working module, prefers a CI-prebuilt module for the exact running kernel, and falls back to DKMS if needed. No NIC offloading settings are changed.
 - The receiving service must explicitly support the selected PROXY protocol version. Expose only authorized ports and destinations; the local firewall remains the operator's responsibility.
 
 **Not yet complete:** automatic failover, full IPsec forwarding, advanced statistics, self-healing, hardened crash recovery, zero-downtime upgrades and live network integration qualification.
@@ -354,7 +354,9 @@ You can also help by starring the repository, opening a reproducible issue, or c
 
 ## Installation
 
-The smart installer detects the distribution and architecture, installs prerequisites, downloads the native release bundle, verifies SHA256, and configures the systemd service. **No Go compiler or source build is needed on the target server.** Existing tuctl is not overwritten.
+The smart installer detects the distribution and architecture, installs prerequisites, downloads the native release bundle, verifies SHA256, and configures the systemd service. **No Go compiler or Tutu user-space source build is needed on the target server.** Existing tuctl is not overwritten.
+
+The release includes checksum modules for available exact kernel ABIs built by CI. When a matching module is unavailable or cannot load, the installer may build it locally via DKMS (with matching headers). Set `ECHOGUARD_NO_DKMS=1` to skip local compilation; the installer warns if the module could not be verified. Existing working modules are reused without installing build dependencies. Unsigned prebuilt modules may be rejected by Secure Boot. After a kernel upgrade, rerun the installer if the module is missing for the new kernel.
 
 Run as root, after a release is published:
 
@@ -398,6 +400,6 @@ go build -o echoguard ./cmd/echoguard
 
 ### CI and release pipeline
 
-GitHub Actions runs tests on branch pushes. A version-tag push or change to `VERSION` triggers the native release matrix. Five distributions across two architectures produce ten packages, each with a SHA256 checksum. Release publication creates the tag and uploads all archives and checksum files after the build matrix succeeds.
+GitHub Actions runs tests on branch pushes. A version-tag push or change to `VERSION` triggers the native release matrix. Five distributions across two architectures produce ten packages, each with a SHA256 checksum. CI also attempts to build kernel-specific checksum modules using the matching distribution's packaged headers, then includes successful modules in the native archive. Unavailable or incompatible kernel headers are reported as warnings rather than preventing user-space releases. Release publication creates the tag and uploads all archives and checksum files after the build matrix succeeds.
 
 [View workflow runs](https://github.com/LordDeveloper/echoguard/actions) · [View releases](https://github.com/LordDeveloper/echoguard/releases)
