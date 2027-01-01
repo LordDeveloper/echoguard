@@ -86,8 +86,8 @@ func (m wizard) View()string{
  compactHeader(&b,w,fmt.Sprintf("%s   %d/%d",m.title,m.step+1,len(m.fields)))
  f:=m.fields[m.step];b.WriteString(f.title+"\n\n")
  if len(f.choices)>0{
-  limit:=m.height-12;spaced:=limit>=len(f.choices)*2-1;if spaced{limit=(limit+1)/2};start,end:=window(len(f.choices),m.cursor,limit);if m.height==0{end=len(f.choices)}
-  for i:=start;i<end;i++{menuLine(&b,f.choices[i].label,i==m.cursor,i,w);if spaced&&i<end-1{b.WriteByte('\n')}}
+  limit:=m.height-12;start,end:=window(len(f.choices),m.cursor,limit);if m.height==0{end=len(f.choices)}
+  for i:=start;i<end;i++{menuLine(&b,f.choices[i].label,i==m.cursor,i,w)}
  }else{
   if f.hint!="" {b.WriteString(grey.Render("Default: "+f.hint)+"\n")}
   start:=0;if m.pos>=w-4&&w>4{start=m.pos-w+5};end:=len(m.input);if w>4&&end>start+w-4{end=start+w-4}

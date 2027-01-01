@@ -130,7 +130,7 @@ func(m Model)View()string{
   status:="Unavailable";statusColor:="203";if _,e:=engine.ReadStatus(m.Runtime);e==nil{status="Running";statusColor="42"}
   live:=0;for _,s:=range m.States{if s.Status=="running"{live++}}
   writeLines(&b,infoTable([]tableRow{{"Version",m.Version,"117"},{"GitHub","LordDeveloper/echoguard",""},{"Daemon",status,statusColor},{"Active tunnels",fmt.Sprintf("%d / %d",live,len(m.States)),"42"}},w))
-  b.WriteString("\n"+heading("Main menu")+"\n\n");count,cursor=len(items),m.Cursor
+  b.WriteString("\n"+heading("Main menu")+"\n");count,cursor=len(items),m.Cursor
  case 1,4:
   title:="Tunnel management";if m.Page==4{title="Live statistics"}
   compactHeader(&b,w,title)
@@ -141,14 +141,11 @@ func(m Model)View()string{
   for _,s:=range m.States{if s.Name==m.Name{writeLines(&b,infoTable([]tableRow{{"Interface",s.Name,"117"},{"Status",statusLabel(s.Status),statusColor(s.Status)}},w));b.WriteByte('\n');break}}
   count,cursor=len(actions),m.ActionCursor
  }
- // Budget rows based on the actual header/table height; use extra spacing
- // only when the terminal is tall enough to retain all menu entries.
+ // Keep menu entries on consecutive rows; reserve whitespace for sections.
  footer:=2;var errLines []string
  if m.Err!=""{errLines=wrapStatus([]string{m.Err},w);if len(errLines)>2{errLines=errLines[:2]};footer+=len(errLines)+1}
  limit:=m.Height-strings.Count(b.String(),"\n")-footer
- if m.Height==0{limit=count*2}
- spaced:=m.Page!=1&&m.Page!=4&&limit>=count*2-1
- if spaced{limit=(limit+1)/2}
+ if m.Height==0{limit=count}
  start,end:=window(count,cursor,limit)
  for n:=start;n<end;n++{
   switch m.Page{
@@ -157,7 +154,6 @@ func(m Model)View()string{
   case 1,4:tunnelLine(&b,m.States[n],n==cursor,w,m.Page==4)
   case 2:menuLine(&b,fmt.Sprintf("%d) %s",n+1,actions[n].label),n==cursor,n,w)
   }
-  if spaced&&n<end-1{b.WriteByte('\n')}
  }
  if len(errLines)>0{b.WriteByte('\n');for _,line:=range errLines{b.WriteString(red.Render(line)+"\n")}}
  b.WriteString("\n"+grey.Render(clipCell("↑/↓ Move   Enter Select   Esc Back/Exit",w))+"\n")
