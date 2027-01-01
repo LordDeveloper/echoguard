@@ -278,7 +278,9 @@ echoguard doctor
 
 Select **Update EchoGuard** in the main menu. The installer checks the latest published release, verifies its checksum and avoids installing the same or an older version. A successful update reopens the installed terminal UI.
 
-Upgrades preserve configuration and an existing Tutu installation. A newer version restarts the EchoGuard service, briefly interrupting its managed tunnels.
+Upgrades preserve configuration and an existing shared Tutu installation. Native releases include a verifier-compatibility patch for the upstream Tutu session map: the former implicit padding is explicitly initialized, preserving the 16-byte map layout. When Tutu is not loaded, the installer provisions the patched backend at `/usr/local/libexec/echoguard/tuctl` for EchoGuard alone; an existing system-wide `tuctl` is not overwritten. If an external Tutu program is already loaded, the installer leaves it alone. A newer version restarts the EchoGuard service, briefly interrupting its managed tunnels.
+
+If joining on Linux 5.15 fails with `invalid indirect read from stack` during `bpf_map_update_elem`, update EchoGuard and check the backend path using `echoguard doctor`. If the configuration was already saved, restart the existing tunnel instead of creating or joining it again. The patch addresses the diagnosed padding issue, not every possible verifier or kernel capability error.
 
 ## Safety and limitations
 

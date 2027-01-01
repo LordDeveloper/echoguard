@@ -40,9 +40,20 @@ func setWGConfigAt(r interface{Run(string,...string)(string,error)},dir,name str
 func(r Exec) SetWGConfig(name string,data []byte)(string,error){
  return setWGConfigAt(r,"/etc/wireguard",name,data)
 }
+const managedTuctl = "/usr/local/libexec/echoguard/tuctl"
+
+// Prefer EchoGuard's verifier-fixed native backend when the installer has
+// provisioned it. Keep the system-wide tuctl executable untouched.
+func TuctlPath()(string,error){return resolveTuctlPath(managedTuctl,exec.LookPath)}
+func resolveTuctlPath(managed string,lookup func(string)(string,error))(string,error){
+ if f,e:=os.Stat(managed);e==nil&&f.Mode().IsRegular()&&f.Mode()&0111!=0{return managed,nil}
+ return lookup("tuctl")
+}
 func(Exec) Run(bin string,args ...string)(string,error){
+ executable:=bin
+ if bin=="tuctl"{p,e:=TuctlPath();if e!=nil{return "",e};executable=p}
  ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second);defer cancel()
- b,e:=exec.CommandContext(ctx,bin,args...).CombinedOutput()
+ b,e:=exec.CommandContext(ctx,executable,args...).CombinedOutput()
  if e!=nil{return string(b),fmt.Errorf("%s %s: %w: %s",bin,strings.Join(args," "),e,cleanCommandError(string(b)))}
  return string(b),nil
 }

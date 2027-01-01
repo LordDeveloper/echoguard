@@ -1,0 +1,34 @@
+--- a/common/defs.h
++++ b/common/defs.h
+@@ -65,7 +65,9 @@
+ struct session_value {
+   __u64  age;
+   __u8   uid;
++  __u8   reserved0; // Former implicit padding; initialize before BPF map update.
+   __be16 client_sport;
++  __u32  reserved1; // Former trailing padding; preserves the 16-byte map ABI.
+ };
+ 
+ /*
+--- a/bpf/tutuicmptunnel.bpf.c
++++ b/bpf/tutuicmptunnel.bpf.c
+@@ -1102,10 +1102,19 @@
+     }
+   }
+ 
++  // Older BPF verifiers check every byte passed to bpf_map_update_elem.
++  // Initialize the formerly implicit padding without changing the map ABI.
++  _Static_assert(sizeof(struct session_value) == 16, "session value size changed");
++  _Static_assert(__builtin_offsetof(struct session_value, uid) == 8, "session UID offset changed");
++  _Static_assert(__builtin_offsetof(struct session_value, client_sport) == 10, "session port offset changed");
++  _Static_assert(__builtin_offsetof(struct session_value, reserved0) == 9, "session padding offset changed");
++  _Static_assert(__builtin_offsetof(struct session_value, reserved1) == 12, "session padding offset changed");
+   struct session_value value = {
+     .uid          = uid,
+     .age          = now,
++    .reserved0    = 0,
+     .client_sport = icmp_seq,
++    .reserved1    = 0,
+   };
+ 
+   err = bpf_map_update_elem(&session_map, &key, &value, BPF_ANY);
