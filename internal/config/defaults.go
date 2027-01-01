@@ -23,3 +23,15 @@ func Suggest(usedNames map[string]bool, usedUIDs,usedPorts map[int]bool, usedNet
  if s.Name==""||s.UID==0||s.Port==0||s.LocalAddr==""{return s,fmt.Errorf("could not find free random tunnel defaults; check UID, port and subnet usage")}
  return s,nil
 }
+
+// SubnetPair derives the two addresses from a single canonical point-to-point subnet.
+// /30 uses the two host addresses; /31 uses both addresses.
+func SubnetPair(s string)(string,string,error){
+ p,e:=netip.ParsePrefix(s)
+ if e!=nil||!p.Addr().Is4()||(p.Bits()!=30&&p.Bits()!=31){return "","",fmt.Errorf("enter an IPv4 /30 or /31 subnet, e.g. 10.250.98.0/30")}
+ if p!=p.Masked(){return "","",fmt.Errorf("enter the network address: %s",p.Masked())}
+ a:=p.Addr()
+ if p.Bits()==30{a=a.Next()}
+ b:=a.Next()
+ return fmt.Sprintf("%s/%d",a,p.Bits()),fmt.Sprintf("%s/%d",b,p.Bits()),nil
+}

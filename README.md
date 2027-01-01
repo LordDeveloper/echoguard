@@ -26,7 +26,7 @@ The optional kernel-specific checksum module is not prebuilt for all kernels. Ec
 
 ## Create and join
 
-Run `echoguard` as root. On A select **Create tunnel**. The wizard suggests a fresh random name, /30, UID and UDP port; pressing Enter accepts each suggestion. Both public endpoint IPs are supplied by the operator. On B open EchoGuard and select **Join tunnel**, then paste the private invitation. The selected tunnel name is also its Linux interface name and YAML filename.
+Run `echoguard` as root. On A select **Create tunnel**. The wizard suggests a fresh random name, /30, UID and UDP port; pressing Enter accepts each suggestion. Enter just the tunnel subnet (for example 10.250.98.0/30); A receives .1/30 and B receives .2/30 automatically. Both public endpoint IPs are supplied by the operator. On B open EchoGuard and select **Join tunnel**, then paste the private invitation. The selected tunnel name is also its Linux interface name and YAML filename.
 
 To get or refresh an invitation: **Tunnel management → select tunnel → SetUp Link** on A. The private link contains B's private key/PSK and is valid for 24 hours. Do not share it publicly. Offline expiry is not a distributed one-time-use guarantee.
 

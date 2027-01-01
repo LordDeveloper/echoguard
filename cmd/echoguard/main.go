@@ -62,13 +62,6 @@ func localIPHint(remote,iface string)string{
  var rs []struct{Dev string `json:"dev"`;Src string `json:"prefsrc"`}
  if json.Unmarshal([]byte(b),&rs)==nil&&len(rs)>0&&rs[0].Dev==iface{return rs[0].Src};return ""
 }
-func peerHint(local,def string)string{
- p,e:=netip.ParsePrefix(local);if e!=nil||!p.Addr().Is4(){return def}
- a:=p.Addr();v:=a.As4()[3]
- if p.Bits()==30{switch v&3{case 1:return a.Next().String()+"/30";case 2:return a.Prev().String()+"/30"}}
- if p.Bits()==31{if v&1==0{return a.Next().String()+"/31"};return a.Prev().String()+"/31"}
- return def
-}
 func checkPairConflicts(c config.Config)error{
  p:=netip.MustParsePrefix(c.Tunnel.LocalAddr).Masked()
  for _,other:=range existingConfigs(){q,e:=netip.ParsePrefix(other.Tunnel.LocalAddr);if other.Tunnel.UID==c.Tunnel.UID||other.Tunnel.Port==c.Tunnel.Port||(e==nil&&q.Overlaps(p)){return fmt.Errorf("UID, port or subnet conflicts with saved tunnel %s",other.Name)}}
@@ -82,7 +75,10 @@ func add(args []string)error{
  remote:=ask("B public IPv4","");iface:=ask("A physical device","eth0")
  local:=ask("A public IPv4",localIPHint(remote,iface))
  remoteIface:=ask("B physical device","eth0")
- a:=ask("A inner CIDR",def.LocalAddr);b:=ask("B inner CIDR",peerHint(a,def.RemoteAddr))
+ defaultSubnet:=netip.MustParsePrefix(def.LocalAddr).Masked().String()
+ subnet:=ask("Tunnel subnet (IPv4 /30 or /31)",defaultSubnet)
+ a,b,e:=config.SubnetPair(subnet);if e!=nil{return e}
+ fmt.Fprintf(os.Stderr,"Tunnel addresses: A %s  B %s\n",a,b)
  uid,e:=strconv.Atoi(ask("UID",strconv.Itoa(def.UID)));if e!=nil{return e}
  port,e:=strconv.Atoi(ask("UDP port",strconv.Itoa(def.Port)));if e!=nil{return e}
  profile:=ask("Profile","balanced");pf,ok:=config.Profiles[profile];if !ok{return errors.New("unknown profile")}

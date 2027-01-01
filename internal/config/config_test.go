@@ -7,3 +7,10 @@ func TestPairRoundTrip(t *testing.T){a,b,e:=Pair(sample());if e!=nil{t.Fatal(e)}
 func TestAllowedIPDefaults(t *testing.T){c:=sample();if a:=PeerAllowedIPs(c);len(a)!=1||a[0]!="0.0.0.0/0"{t.Fatal(a)};c.AllowedIPs=[]string{"8.8.8.8/32"};if a:=PeerAllowedIPs(c);len(a)!=2||a[0]!="172.24.2.2/32"{t.Fatal(a)}}
 func TestRefreshLink(t *testing.T){a,b,e:=Pair(sample());if e!=nil{t.Fatal(e)};s,e:=JoinLink(b);if e!=nil{t.Fatal(e)};a.Network.LocalIP="192.0.2.9";s,e=RefreshJoin(s,a);if e!=nil{t.Fatal(e)};c,e:=DecodeJoin(s);if e!=nil||c.Network.RemoteIP!="192.0.2.9"||c.Security.PrivateKey!=b.Security.PrivateKey{t.Fatal(e)}}
 func TestSuggestions(t *testing.T){s,e:=Suggest(map[string]bool{},map[int]bool{},map[int]bool{},nil,func(int)bool{return false});if e!=nil||s.Port<49152||s.UID<1||s.UID>255||!NameRE.MatchString(s.Name)||!strings.HasSuffix(s.LocalAddr,"/30"){t.Fatal(s,e)}}
+
+func TestSubnetPair(t *testing.T){
+ for _,tc:=range []struct{net,a,b string}{{"1.2.3.0/30","1.2.3.1/30","1.2.3.2/30"},{"10.250.98.8/30","10.250.98.9/30","10.250.98.10/30"},{"10.250.98.0/31","10.250.98.0/31","10.250.98.1/31"}}{
+  a,b,e:=SubnetPair(tc.net);if e!=nil||a!=tc.a||b!=tc.b{t.Fatalf("%s: %s %s %v",tc.net,a,b,e)}
+ }
+ for _,s:=range []string{"1.2.3.1/30","10.0.0.0/24","2001:db8::/31","invalid"}{if _,_,e:=SubnetPair(s);e==nil{t.Fatalf("invalid subnet accepted: %s",s)}}
+}
