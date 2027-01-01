@@ -78,8 +78,10 @@ func add(args []string)error{
 }
 func saveWizard(w tui.WizardResult,show bool)error{
  if e:=root();e!=nil{return e}
+ p,ok:=config.Profiles[w.Profile];if !ok{return errors.New("unknown profile")}
+ if w.Profile!="custom"{w.MTU,w.Keepalive,w.MSS=p.MTU,p.Keepalive,"auto"}
  a,b,e:=config.SubnetPair(w.Subnet);if e!=nil{return e}
- ca,cb,e:=config.Pair(config.Config{Name:w.Name,Enabled:true,Network:config.Network{Interface:w.Interface,LocalIP:w.Local,RemoteIP:w.Remote},Tunnel:config.Tunnel{LocalAddr:a,RemoteAddr:b,UID:w.UID,Port:w.Port,MTU:w.MTU,Keepalive:w.Keepalive},Profile:w.Profile})
+ ca,cb,e:=config.Pair(config.Config{Name:w.Name,Enabled:true,Network:config.Network{Interface:w.Interface,LocalIP:w.Local,RemoteIP:w.Remote},Tunnel:config.Tunnel{LocalAddr:a,RemoteAddr:b,UID:w.UID,Port:w.Port,MTU:w.MTU,Keepalive:w.Keepalive},Profile:w.Profile,MSS:w.MSS})
  if e!=nil{return e}
  cb.Network.Interface=w.RemoteInterface;cb.Exit=w.Exit;if e=config.Validate(cb);e!=nil{return e}
  link,e:=config.JoinLink(cb);if e!=nil{return e}
@@ -111,10 +113,11 @@ func join(args []string)error{
 }
 func withName(args []string)(string,error){if len(args)==0{n:=ask("Tunnel name","");if n==""{return "",errors.New("name required")};return n,nil};if len(args)!=1{return "",errors.New("provide one tunnel name")};return args[0],nil}
 func tunnel(args []string)error{
- if len(args)==0{return errors.New("tunnel list|status|start|stop|restart|delete|edit|format|repair-interface|endpoint|join-link|diagnose|exit")}
+ if len(args)==0{return errors.New("tunnel list|status|start|stop|restart|delete|edit|format|repair-interface|endpoint|mss|join-link|diagnose|exit")}
  cmd:=args[0];args=args[1:]
  switch cmd{
  case "list":return show(false)
+ case "mss":if len(args)!=2{return errors.New("usage: echoguard tunnel mss NAME auto|off|BYTES")};return setMSS(args[0],args[1])
  case "endpoint":if len(args)!=2{return errors.New("usage: echoguard tunnel endpoint NAME B_IPV4")};return setEndpoint(args[0],args[1])
  case "status","start","stop","restart","edit","format","repair-interface","delete","join-link","diagnose","exit":
   if cmd=="delete"&&len(args)==2&&args[1]=="--yes"{p,e:=namePath(args[0]);if e!=nil{return e};return lockEdit(func()error{if e=os.Remove(p);e!=nil{return e};_ = os.Remove(filepath.Join(dir,"state",args[0]+".join"));_ = os.Remove(filepath.Join(dir,"state",args[0]+".error.json"));return nil})}
@@ -173,7 +176,7 @@ func tunnelStatus(name string)error{
  if e==nil{for _,s:=range states{if s.Name==name{b,e:=json.MarshalIndent(s,"","  ");if e!=nil{return e};fmt.Println(string(b));return nil}}}
  c,e:=read(name);if e!=nil{return e}
  status:="not applied";if !c.Enabled{status="stopped"}
- s:=engine.State{Name:name,Status:status,Role:c.Role,Local:c.Tunnel.LocalAddr,Remote:c.Tunnel.RemoteAddr,Outer:c.Network.RemoteIP,LocalPublic:c.Network.LocalIP,PhysicalInterface:c.Network.Interface,UID:c.Tunnel.UID,Port:c.Tunnel.Port,MTU:c.Tunnel.MTU,Error:"No daemon runtime status available"}
+ s:=engine.State{Name:name,Status:status,Role:c.Role,Local:c.Tunnel.LocalAddr,Remote:c.Tunnel.RemoteAddr,Outer:c.Network.RemoteIP,LocalPublic:c.Network.LocalIP,PhysicalInterface:c.Network.Interface,UID:c.Tunnel.UID,Port:c.Tunnel.Port,MTU:c.Tunnel.MTU,MSS:c.MSS,Error:"No daemon runtime status available"}
  if b,e:=os.ReadFile(filepath.Join(dir,"state",name+".error.json"));e==nil{var h struct{Message string `json:"message"`;At int64 `json:"at"`};if json.Unmarshal(b,&h)==nil{s.LastError=h.Message;s.LastErrorAt=h.At}}
  b,e:=json.MarshalIndent(s,"","  ");if e!=nil{return e};fmt.Println(string(b));return nil
 }

@@ -15,7 +15,7 @@ import (
 )
 
 type WizardResult struct {
- Name, Remote, Interface, Local, RemoteInterface, Subnet, Profile string
+ Name, Remote, Interface, Local, RemoteInterface, Subnet, Profile, MSS string
  UID, Port, MTU, Keepalive int
  Exit bool
 }
@@ -31,6 +31,7 @@ type wizard struct {
  err string
  done, cancelled bool
  prepare func(*wizard)
+ skip func(*wizard,int)bool
  dashboard *Dashboard
 }
 var ErrCancelled = errors.New("cancelled")
@@ -47,6 +48,12 @@ func (m *wizard) enterStep() {
  v:=m.values[m.step]; if v=="" {v=f.hint}
  for i,c:=range f.choices {if c.value==v {m.cursor=i;break}}
 }
+func (m wizard) skipStep(step int)bool{return m.skip!=nil&&m.skip(&m,step)}
+func (m wizard) stepNumbers()(int,int){
+ current,total:=0,0
+ for n:=range m.fields{if !m.skipStep(n){total++;if n<=m.step{current++}}}
+ return current,total
+}
 func (m wizard) Update(msg tea.Msg)(tea.Model,tea.Cmd){
  switch v:=msg.(type){
  case tea.WindowSizeMsg: m.width=v.Width;m.height=v.Height
@@ -57,7 +64,7 @@ func (m wizard) Update(msg tea.Msg)(tea.Model,tea.Cmd){
   case "ctrl+c":m.cancelled=true;return m,tea.Quit
   case "esc":
    if m.step==0 {m.cancelled=true;return m,tea.Quit}
-   m.step--;m.enterStep()
+   m.step--;for m.step>0&&m.skipStep(m.step){m.step--};m.enterStep()
   case "enter":
    val:=strings.TrimSpace(string(m.input));if f.invitation{val=config.NormalizeJoin(val)}
    if len(f.choices)>0 {val=f.choices[m.cursor].value} else if val=="" {val=f.hint}
@@ -65,10 +72,12 @@ func (m wizard) Update(msg tea.Msg)(tea.Model,tea.Cmd){
    old:=m.values[m.step];m.values[m.step]=val
    if old!=val && m.title=="Create tunnel" {
     if m.step==1||m.step==2 {m.values[3]=""}
-    if m.step==8 {m.values[9]="";m.values[10]=""}
+    if m.step==8 {for n:=9;n<=11;n++{m.values[n]=""}}
+    if m.step==9 {m.values[11]=""}
    }
-   if m.step==len(m.fields)-1 {m.done=true;return m,tea.Quit}
-   m.step++;m.enterStep()
+   next:=m.step+1;for next<len(m.fields)&&m.skipStep(next){next++}
+   if next>=len(m.fields){m.done=true;return m,tea.Quit}
+   m.step=next;m.enterStep()
   default:
    if len(f.choices)>0 {
     if binaryChoice(f){
@@ -104,7 +113,7 @@ func (m wizard) View()string{
 func (m wizard) bodyView()string{
  if m.fields[m.step].invitation{return m.invitationView()}
  var b strings.Builder;w:=contentWidth(m.width)
- compactHeader(&b,w,fmt.Sprintf("%s   %d/%d",m.title,m.step+1,len(m.fields)))
+ current,total:=m.stepNumbers();compactHeader(&b,w,fmt.Sprintf("%s   %d/%d",m.title,current,total))
  f:=m.fields[m.step];b.WriteString(cyan.Render(clipCell(f.title,w))+"\n")
  var errLines []string;if m.err!=""{errLines=wrapStatus([]string{m.err},w);if len(errLines)>2{errLines=errLines[:2]};if m.height>0&&m.height<8&&len(errLines)>1{errLines=errLines[:1]}}
  if binaryChoice(f){b.WriteString(buttonPair(f.choices[0].label,f.choices[1].label,m.cursor,w)+"\n")}else if len(f.choices)>0{
@@ -141,10 +150,13 @@ func interfaceChoices()[]choice{
  return out
 }
 func newCreateWizard(def config.Suggestions, hint func(string,string)string)(wizard,error){
- devices:=interfaceChoices();if len(devices)==0{return wizard{},errors.New("No active IPv4 interfaces found")}
+ return createWizardWithDevices(def,hint,interfaceChoices())
+}
+func createWizardWithDevices(def config.Suggestions,hint func(string,string)string,devices []choice)(wizard,error){
+ if len(devices)==0{return wizard{},errors.New("No active IPv4 interfaces found")}
  device:=devices[0].value;for _,i:=range devices{if i.value=="eth0"{device=i.value}}
  profiles:=[]choice{}
- for _,name:=range []string{"balanced","performance","low-resource","restricted","gaming","custom"}{p:=config.Profiles[name];profiles=append(profiles,choice{name,fmt.Sprintf("%-14s MTU %d · keepalive %ds",name,p.MTU,p.Keepalive)})}
+ for _,name:=range []string{"balanced","performance","low-resource","restricted","gaming","custom"}{p:=config.Profiles[name];label:=fmt.Sprintf("%-14s MTU %d · keepalive %ds · MSS auto",name,p.MTU,p.Keepalive);if name=="custom"{label="custom         Manual MTU, keepalive and MSS"};profiles=append(profiles,choice{name,label})}
  m:=wizard{title:"Create tunnel",fields:[]field{
   {title:"Tunnel name (also interface)",hint:def.Name,validate:validName},
   {title:"Server B public IPv4",validate:validIP},
@@ -157,15 +169,19 @@ func newCreateWizard(def config.Suggestions, hint func(string,string)string)(wiz
   {title:"Optimization profile",hint:"balanced",choices:profiles},
   {title:"Tunnel MTU",validate:number(128,1420)},
   {title:"Persistent keepalive (seconds)",validate:number(0,65535)},
+  {title:"TCP MSS (auto, off, or bytes)",hint:"auto"},
   {title:"Internet exit on B (SNAT + IPv4 forwarding)",hint:"yes",choices:[]choice{{"yes","Enabled"},{"no","Disabled"}}},
   {title:"Apply configuration?",hint:"yes",choices:[]choice{{"yes","Create tunnel"},{"no","Cancel"}}},
  }}
+ m.skip=func(w *wizard,n int)bool{if n<9||n>11{return false};return len(w.values)<=8||w.values[8]!="custom"}
  m.prepare=func(w *wizard){
   switch w.step{
   case 3:
    f:=&w.fields[3];f.choices=ipChoices(w.values[2]);f.hint=hint(w.values[1],w.values[2]);if len(f.choices)>0&&f.hint==""{f.hint=f.choices[0].value}
   case 9,10:
    p:=config.Profiles[w.values[8]];n:=p.MTU;if w.step==10{n=p.Keepalive};w.fields[w.step].hint=strconv.Itoa(n)
+  case 11:
+   mtu,_:=strconv.Atoi(w.values[9]);w.fields[11].validate=func(s string)error{_,e:=config.MSSLimit(mtu,s);return e}
   }
  }
  return m,nil
@@ -176,9 +192,17 @@ func CreateWizard(def config.Suggestions,hint func(string,string)string,dashboar
 }
 func resultFromWizard(v []string)(WizardResult,error){
  var r WizardResult
- if len(v)!=13||v[12]!="yes"{return r,ErrCancelled}
+ if len(v)!=14||v[13]!="yes"{return r,ErrCancelled}
  r.Name,r.Remote,r.Interface,r.Local,r.RemoteInterface,r.Subnet,r.Profile=v[0],v[1],v[2],v[3],v[4],v[5],v[8]
- r.UID,_=strconv.Atoi(v[6]);r.Port,_=strconv.Atoi(v[7]);r.MTU,_=strconv.Atoi(v[9]);r.Keepalive,_=strconv.Atoi(v[10]);r.Exit=v[11]=="yes"
+ r.UID,_=strconv.Atoi(v[6]);r.Port,_=strconv.Atoi(v[7]);r.Exit=v[12]=="yes"
+ p,ok:=config.Profiles[r.Profile];if !ok{return r,fmt.Errorf("unknown profile")}
+ r.MTU,r.Keepalive,r.MSS=p.MTU,p.Keepalive,"auto"
+ if r.Profile=="custom"{
+  var e error
+  r.MTU,e=strconv.Atoi(v[9]);if e!=nil{return r,e}
+  r.Keepalive,e=strconv.Atoi(v[10]);if e!=nil{return r,e}
+  r.MSS=strings.ToLower(strings.TrimSpace(v[11]));if _,e=config.MSSLimit(r.MTU,r.MSS);e!=nil{return r,e}
+ }
  return r,nil
 }
 func PromptLink(dashboard ...Dashboard)(string,error){

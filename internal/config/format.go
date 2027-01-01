@@ -21,7 +21,7 @@ func Format(c Config) ([]byte,error) {
   if i>0 {
    if key,_,ok:=strings.Cut(line,":");ok{
     switch key{
-    case "network","tunnel","security","profile","routes","allowed_ips","exit","ports":
+    case "network","tunnel","security","profile","mss","routes","allowed_ips","exit","ports":
      out.WriteByte('\n')
     }
    }

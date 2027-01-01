@@ -152,7 +152,7 @@ If the endpoint is wrong, choose **Change B endpoint** on A, choose the same B I
 
 ## Optimization profiles
 
-Profiles provide initial MTU and persistent keepalive values; operators can override them in the wizard or configuration.
+Ready-made profiles set MTU, keepalive and automatic IPv4 MSS (MTU minus 40) without extra wizard prompts. Choose **Custom** to enter MTU, keepalive and MSS manually. Existing configurations without an MSS setting continue to leave MSS unchanged.
 
 | Profile | MTU | Keepalive | Intended starting point |
 | :--- | ---: | ---: | :--- |
@@ -185,6 +185,18 @@ echoguard tunnel format blu
 ```
 
 This rewrites the validated configuration and does not preserve custom YAML comments. Upgrades do not mass-rewrite tunnel files.
+
+### TCP MSS clamping
+
+Open **Tunnel management → TCP MSS** to select Auto, Disabled or a custom value. Auto clamps IPv4 TCP advertised MSS to the inner MTU minus 40; a manual value must be between 48 and MTU minus 40. Rules only match SYN/SYN-ACK packets with a higher existing MSS on the named tunnel interface (including local and forwarded traffic). They use a dedicated nftables table, removed on tunnel stop or rollback; other firewall tables are untouched.
+
+```bash
+echoguard tunnel mss blu auto
+echoguard tunnel mss blu 1200
+echoguard tunnel mss blu off
+```
+
+The optional YAML field is `mss: auto` (or `mss: off`, or a numeric value). Changes reapply the named tunnel. New Setup Links carry the creating peer's MSS setting; update both peers before using them. For an already joined tunnel, change MSS locally on each peer as needed.
 
 ### Selective routing
 

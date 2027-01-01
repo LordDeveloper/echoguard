@@ -5,6 +5,7 @@ import (
  "strings"
 
  "github.com/LordDeveloper/echoguard/internal/engine"
+ "github.com/LordDeveloper/echoguard/internal/config"
  "github.com/LordDeveloper/echoguard/internal/tui"
 )
 
@@ -13,7 +14,7 @@ func diagnosticSections(name string)([]tui.DiagnosticSection,error){
  r:=engine.Exec{}
  row:=func(label,value,color string)tui.DiagnosticRow{return tui.DiagnosticRow{Label:label,Value:value,Color:color}}
  sections:=[]tui.DiagnosticSection{{Title:"Configuration",Rows:[]tui.DiagnosticRow{
-  row("Tunnel",name,"117"),row("Role",c.Role,""),row("Interface",c.Network.Interface,""),row("Source IPv4",c.Network.LocalIP,""),row("Peer IPv4",c.Network.RemoteIP,""),row("UID / port",fmt.Sprintf("%d / %d",c.Tunnel.UID,c.Tunnel.Port),""),
+  row("Tunnel",name,"117"),row("Role",c.Role,""),row("Interface",c.Network.Interface,""),row("Source IPv4",c.Network.LocalIP,""),row("Peer IPv4",c.Network.RemoteIP,""),row("UID / port",fmt.Sprintf("%d / %d",c.Tunnel.UID,c.Tunnel.Port),""),row("TCP MSS",config.MSSLabel(c.Tunnel.MTU,c.MSS),""),
  }}}
  resolved,e:=engine.ResolveJoinInterface(c,r)
  if e!=nil{sections=append(sections,tui.DiagnosticSection{Title:"Endpoint preflight",Rows:[]tui.DiagnosticRow{row("Status","Failed — tunnel cannot be applied","203"),row("Details",e.Error(),"203"),row("Next step","Verify both peers use the same server B endpoint. Use Change B endpoint; refresh SetUp Link on A if B has not joined.","185")}})}else if resolved.Network.Interface!=c.Network.Interface{sections=append(sections,tui.DiagnosticSection{Title:"Endpoint preflight",Rows:[]tui.DiagnosticRow{row("Status","Interface mismatch","203"),row("Configured",c.Network.Interface,""),row("Detected",resolved.Network.Interface,"185")}})}else{sections=append(sections,tui.DiagnosticSection{Title:"Endpoint preflight",Rows:[]tui.DiagnosticRow{row("Status","Local address and route verified","42"),row("Device",resolved.Network.Interface,"")}})}
@@ -46,6 +47,11 @@ func diagnosticSections(name string)([]tui.DiagnosticSection,error){
    }else{sec.Rows=append(sec.Rows,row("Output",out,""))}
   }
   sections=append(sections,sec)
+ }
+ if limit,_:=config.MSSLimit(c.Tunnel.MTU,c.MSS);limit>0{
+  out,e:=r.Run("nft","list","table","ip",engine.MSSTableName(c.Name))
+  value,color:="Installed","42";if e!=nil{value,color="Unavailable","203";if strings.TrimSpace(out)==""{out=e.Error()}}
+  sections=append(sections,tui.DiagnosticSection{Title:"TCP MSS rules",Rows:[]tui.DiagnosticRow{row("Status",value,color),row("Limit",fmt.Sprint(limit),""),row("Rules",strings.TrimSpace(out),"")}})
  }
  sections=append(sections,tui.DiagnosticSection{Title:"Packet capture",Rows:[]tui.DiagnosticRow{row("Command",fmt.Sprintf("tcpdump -ni %s 'host %s and (icmp and icmp[1] = %d)'",c.Network.Interface,c.Network.RemoteIP,c.Tunnel.UID),"")}})
  return sections,nil

@@ -49,6 +49,7 @@ type Config struct {
  Tunnel Tunnel `yaml:"tunnel" json:"tunnel"`
  Security Security `yaml:"security" json:"security"`
  Profile string `yaml:"profile" json:"profile"`
+ MSS string `yaml:"mss,omitempty" json:"mss,omitempty"`
  Routes []string `yaml:"routes" json:"routes"`
  AllowedIPs []string `yaml:"allowed_ips,omitempty" json:"allowed_ips,omitempty"`
  Exit bool `yaml:"exit,omitempty" json:"exit,omitempty"`
@@ -105,6 +106,7 @@ func Validate(c Config) error {
  if a.Bits()==30{ for _,p:=range []netip.Prefix{a,b}{v:=p.Addr().As4()[3]&3;if v==0||v==3{return errors.New("use host addresses, not network or broadcast")}} }
  if c.Tunnel.UID<1||c.Tunnel.UID>255||c.Tunnel.Port<1||c.Tunnel.Port>65535{return errors.New("UID must be 1..255 and port 1..65535")}
  if c.Tunnel.MTU<128||c.Tunnel.MTU>1420||c.Tunnel.Keepalive<0||c.Tunnel.Keepalive>65535{return errors.New("invalid IPv4 MTU or keepalive")}
+ if _,e:=MSSLimit(c.Tunnel.MTU,c.MSS);e!=nil{return e}
  if !keyOK(c.Security.PrivateKey)||!keyOK(c.Security.PeerPublicKey)||(c.Security.PSK!=""&&!keyOK(c.Security.PSK)){return errors.New("invalid WireGuard key")}
  if _,ok:=Profiles[c.Profile];!ok{return errors.New("unknown profile")}
  for _,s:=range c.Routes {p,e:=netip.ParsePrefix(s);if e!=nil||!p.Addr().Is4()||p.Bits()==0||p.Contains(netip.MustParseAddr(c.Network.RemoteIP))||p.Contains(netip.MustParseAddr(c.Network.LocalIP)){return fmt.Errorf("unsafe route %q",s)}}
@@ -161,7 +163,7 @@ func RefreshJoin(s string,a Config)(string,error){
  b.Security.PeerPublicKey=base64.StdEncoding.EncodeToString(k.PublicKey().Bytes());b.Security.PSK=a.Security.PSK
  b.Network.LocalIP,b.Network.RemoteIP=a.Network.RemoteIP,a.Network.LocalIP
  b.Tunnel=a.Tunnel;b.Tunnel.LocalAddr,b.Tunnel.RemoteAddr=a.Tunnel.RemoteAddr,a.Tunnel.LocalAddr
- b.Profile=a.Profile
+ b.Profile=a.Profile;b.MSS=a.MSS
  if e=Validate(b);e!=nil{return "",e};return JoinLink(b)
 }
 // PeerAllowedIPs only controls WireGuard cryptokey routing; it never creates OS routes.

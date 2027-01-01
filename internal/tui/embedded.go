@@ -67,6 +67,10 @@ func (m Model) activate(args []string)(Model,tea.Cmd){
    case "edit":return m,runCommand(args) // external editor needs an actual terminal
    case "diagnose":return m.launch([]string{"__diagnose-json",args[2]},"","diagnostics")
    case "repair-interface":return m.launch(args,"","output")
+   case "mss":
+    if len(args)==4{return m.launch(args,"","output")}
+    c,e:=config.Read(filepath.Join(m.Dir,args[2]+".yaml"));if e!=nil{m.Err=e.Error();return m,nil}
+    return m.openForm("mss",newMSSWizard(c))
    case "endpoint":
     if len(args)==4{return m.launch(args,"","output")}
     c,e:=config.Read(filepath.Join(m.Dir,args[2]+".yaml"));if e!=nil{m.Err=e.Error();return m,nil}
@@ -96,6 +100,8 @@ func (m Model) finishForm(w wizard)(Model,tea.Cmd){
   if c.Exit{return m.openForm("join-exit",wizard{title:"Join tunnel",fields:[]field{{title:"Allow Internet exit (SNAT + IPv4 forwarding)?",hint:"yes",choices:[]choice{{"no","Disabled"},{"yes","Enabled"}}}}})}
   return m.sendJoin(false)
  case "join-exit":return m.sendJoin(v[0]=="yes")
+ case "mss":
+  value:=v[0];if value=="custom"{value=v[1]};m.ConfirmTitle="Change TCP MSS to "+value+"? The selected tunnel will be reapplied.";m.ConfirmArgs=[]string{"tunnel","mss",m.Name,value};m.ConfirmYes=false;return m,nil
  case "endpoint":
   m.ConfirmTitle="Change B endpoint to "+v[0]+"? Both peers must use this same B address; keys and subnet are preserved.";m.ConfirmArgs=[]string{"tunnel","endpoint",m.Name,v[0]};m.ConfirmYes=false;return m,nil
  case "exit":return m.launch([]string{"__set-exit",m.Name,v[0]},"","")

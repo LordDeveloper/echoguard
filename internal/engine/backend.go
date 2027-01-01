@@ -204,16 +204,17 @@ func Start(c config.Config,r Runner)(inst *Instance,err error) {
  if err=i.run("ip","-4","addr","add",c.Tunnel.LocalAddr,"dev",c.Name);err!=nil{return nil,err}
  if err=i.configureWG();err!=nil{return nil,err}
  if err=i.run("ip","link","set","dev",c.Name,"mtu",strconv.Itoa(c.Tunnel.MTU),"up");err!=nil{return nil,err}
+ if err=i.setupMSS();err!=nil{return nil,err}
  for _,s:=range c.Routes{if err=i.owned("ip",[]string{"-4","route","add",s,"dev",c.Name},[]string{"-4","route","del",s,"dev",c.Name});err!=nil{return nil,err}}
  ms,_:=config.ParsePorts(c.Ports,c.Network.LocalIP)
  i.ports,err=forward.Start(ms,config.Inner(c.Tunnel.LocalAddr),config.Inner(c.Tunnel.RemoteAddr));if err!=nil{return nil,err}
  if c.Exit{if err=i.setupExit();err!=nil{return nil,err}}
  return i,nil
 }
-type State struct{ Name string `json:"name"`; Status string `json:"status"`; Role string `json:"role"`; Local string `json:"local"`; Remote string `json:"remote"`; Outer string `json:"outer"`; LocalPublic string `json:"local_public,omitempty"`; PhysicalInterface string `json:"physical_interface,omitempty"`; Port int `json:"port"`; UID int `json:"uid"`; MTU int `json:"mtu"`; Mappings int `json:"mappings"`; LastHandshake int64 `json:"last_handshake"`; RX uint64 `json:"rx"`; TX uint64 `json:"tx"`; Error string `json:"error,omitempty"`; LastError string `json:"last_error,omitempty"`; LastErrorAt int64 `json:"last_error_at,omitempty"`; CleanupFailed bool `json:"cleanup_failed,omitempty"` }
+type State struct{ Name string `json:"name"`; Status string `json:"status"`; Role string `json:"role"`; Local string `json:"local"`; Remote string `json:"remote"`; Outer string `json:"outer"`; LocalPublic string `json:"local_public,omitempty"`; PhysicalInterface string `json:"physical_interface,omitempty"`; Port int `json:"port"`; UID int `json:"uid"`; MTU int `json:"mtu"`; MSS string `json:"mss,omitempty"`; Mappings int `json:"mappings"`; LastHandshake int64 `json:"last_handshake"`; RX uint64 `json:"rx"`; TX uint64 `json:"tx"`; Error string `json:"error,omitempty"`; LastError string `json:"last_error,omitempty"`; LastErrorAt int64 `json:"last_error_at,omitempty"`; CleanupFailed bool `json:"cleanup_failed,omitempty"` }
 func(i *Instance) Status()State{
  c:=i.C;ms,_:=config.ParsePorts(c.Ports,c.Network.LocalIP)
- s:=State{Name:c.Name,Status:"running",Role:c.Role,Local:c.Tunnel.LocalAddr,Remote:c.Tunnel.RemoteAddr,Outer:c.Network.RemoteIP,LocalPublic:c.Network.LocalIP,PhysicalInterface:c.Network.Interface,Port:c.Tunnel.Port,UID:c.Tunnel.UID,MTU:c.Tunnel.MTU,Mappings:len(ms)}
+ s:=State{Name:c.Name,Status:"running",Role:c.Role,Local:c.Tunnel.LocalAddr,Remote:c.Tunnel.RemoteAddr,Outer:c.Network.RemoteIP,LocalPublic:c.Network.LocalIP,PhysicalInterface:c.Network.Interface,Port:c.Tunnel.Port,UID:c.Tunnel.UID,MTU:c.Tunnel.MTU,MSS:c.MSS,Mappings:len(ms)}
  b,e:=i.R.Run("wg","show",c.Name,"latest-handshakes")
  if e!=nil{s.Status="error";s.Error="unable to read WireGuard status: "+e.Error();return s}
  f:=strings.Fields(b);if len(f)==2{s.LastHandshake,_=strconv.ParseInt(f[1],10,64)}

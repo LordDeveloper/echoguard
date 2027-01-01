@@ -23,13 +23,14 @@ type inviteExtra struct {
  Routes []string `json:"r,omitempty"`
  AllowedIPs []string `json:"a,omitempty"`
  Ports []string `json:"p,omitempty"`
+ MSS string `json:"m,omitempty"`
 }
 
 func encodeInviteV2(c Config, expires int64)([]byte,error){
  if e:=Validate(c);e!=nil{return nil,e}
  h:=inviteHeader{Expires:expires,NameLen:uint8(len(c.Name)),InterfaceLen:uint8(len(c.Network.Interface)),UID:uint8(c.Tunnel.UID),Port:uint16(c.Tunnel.Port),MTU:uint16(c.Tunnel.MTU),Keepalive:uint16(c.Tunnel.Keepalive)}
  if c.Enabled{h.Flags|=1};if c.Exit{h.Flags|=2};if c.Security.PSK!=""{h.Flags|=4}
- if len(c.Routes)+len(c.AllowedIPs)+len(c.Ports)>0{h.Flags|=8}
+ if len(c.Routes)+len(c.AllowedIPs)+len(c.Ports)>0||c.MSS!=""{h.Flags|=8}
  for i,p:=range inviteProfiles{if p==c.Profile{h.Profile=uint8(i)}}
  h.Local=netip.MustParseAddr(c.Network.LocalIP).As4();h.Remote=netip.MustParseAddr(c.Network.RemoteIP).As4()
  a,b:=netip.MustParsePrefix(c.Tunnel.LocalAddr),netip.MustParsePrefix(c.Tunnel.RemoteAddr)
@@ -39,7 +40,7 @@ func encodeInviteV2(c Config, expires int64)([]byte,error){
  if e:=binary.Write(&out,binary.BigEndian,h);e!=nil{return nil,e}
  out.WriteString(c.Name);out.WriteString(c.Network.Interface)
  for _,k:=range []string{c.Security.PrivateKey,c.Security.PeerPublicKey,c.Security.PSK}{if k!=""{raw,e:=base64.StdEncoding.DecodeString(k);if e!=nil{return nil,e};out.Write(raw)}}
- if h.Flags&8!=0{b,e:=json.Marshal(inviteExtra{c.Routes,c.AllowedIPs,c.Ports});if e!=nil{return nil,e};out.Write(b)}
+ if h.Flags&8!=0{b,e:=json.Marshal(inviteExtra{Routes:c.Routes,AllowedIPs:c.AllowedIPs,Ports:c.Ports,MSS:c.MSS});if e!=nil{return nil,e};out.Write(b)}
  if base64.RawURLEncoding.EncodedLen(out.Len())+len("echoguard://")>65536{return nil,fmt.Errorf("invitation too large")}
  return out.Bytes(),nil
 }
@@ -58,6 +59,6 @@ func decodeInviteV2(b []byte)(invitation,error){
  Tunnel:Tunnel{netip.PrefixFrom(netip.AddrFrom4(h.InnerLocal),int(h.Prefix)).String(),netip.PrefixFrom(netip.AddrFrom4(h.InnerRemote),int(h.Prefix)).String(),int(h.UID),int(h.Port),int(h.MTU),int(h.Keepalive)},
  Security:Security{PrivateKey:enc(k1),PeerPublicKey:enc(k2)}}
  if h.Flags&4!=0{k,e:=read(32);if e!=nil{return i,e};c.Security.PSK=enc(k)}
- if h.Flags&8!=0{var extra inviteExtra;d:=json.NewDecoder(r);d.DisallowUnknownFields();if e:=d.Decode(&extra);e!=nil{return i,e};var trailing any;if d.Decode(&trailing)!=io.EOF{return i,fmt.Errorf("trailing invitation data")};c.Routes,c.AllowedIPs,c.Ports=extra.Routes,extra.AllowedIPs,extra.Ports}else if r.Len()!=0{return i,fmt.Errorf("trailing invitation data")}
+ if h.Flags&8!=0{var extra inviteExtra;d:=json.NewDecoder(r);d.DisallowUnknownFields();if e:=d.Decode(&extra);e!=nil{return i,e};var trailing any;if d.Decode(&trailing)!=io.EOF{return i,fmt.Errorf("trailing invitation data")};c.Routes,c.AllowedIPs,c.Ports,c.MSS=extra.Routes,extra.AllowedIPs,extra.Ports,extra.MSS}else if r.Len()!=0{return i,fmt.Errorf("trailing invitation data")}
  return invitation{2,h.Expires,c},nil
 }
