@@ -170,12 +170,12 @@ func Start(c config.Config,r Runner)(inst *Instance,err error) {
  if c.Exit{if err=i.setupExit();err!=nil{return nil,err}}
  return i,nil
 }
-type State struct{ Name string `json:"name"`; Status string `json:"status"`; Role string `json:"role"`; Local string `json:"local"`; Remote string `json:"remote"`; Outer string `json:"outer"`; Port int `json:"port"`; UID int `json:"uid"`; MTU int `json:"mtu"`; Mappings int `json:"mappings"`; LastHandshake int64 `json:"last_handshake"`; RX uint64 `json:"rx"`; TX uint64 `json:"tx"`; Error string `json:"error,omitempty"` }
+type State struct{ Name string `json:"name"`; Status string `json:"status"`; Role string `json:"role"`; Local string `json:"local"`; Remote string `json:"remote"`; Outer string `json:"outer"`; Port int `json:"port"`; UID int `json:"uid"`; MTU int `json:"mtu"`; Mappings int `json:"mappings"`; LastHandshake int64 `json:"last_handshake"`; RX uint64 `json:"rx"`; TX uint64 `json:"tx"`; Error string `json:"error,omitempty"`; LastError string `json:"last_error,omitempty"`; LastErrorAt int64 `json:"last_error_at,omitempty"` }
 func(i *Instance) Status()State{
  c:=i.C;ms,_:=config.ParsePorts(c.Ports,c.Network.LocalIP)
  s:=State{Name:c.Name,Status:"running",Role:c.Role,Local:c.Tunnel.LocalAddr,Remote:c.Tunnel.RemoteAddr,Outer:c.Network.RemoteIP,Port:c.Tunnel.Port,UID:c.Tunnel.UID,MTU:c.Tunnel.MTU,Mappings:len(ms)}
  b,e:=i.R.Run("wg","show",c.Name,"latest-handshakes")
- if e!=nil{s.Status="error";s.Error="unable to read WireGuard status";return s}
+ if e!=nil{s.Status="error";s.Error="unable to read WireGuard status: "+e.Error();return s}
  f:=strings.Fields(b);if len(f)==2{s.LastHandshake,_=strconv.ParseInt(f[1],10,64)}
  if s.LastHandshake==0{s.Status="waiting"}else if time.Since(time.Unix(s.LastHandshake,0))>3*time.Minute{s.Status="stale"}
  b,e=i.R.Run("wg","show",c.Name,"transfer");if e==nil{f=strings.Fields(b);if len(f)==3{s.RX,_=strconv.ParseUint(f[1],10,64);s.TX,_=strconv.ParseUint(f[2],10,64)}}

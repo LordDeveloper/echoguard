@@ -19,8 +19,11 @@ case "$os_id:$os_version_id" in
  *) echo "Unsupported distribution: $os_id $os_version_id. Available: Ubuntu 22.04/24.04/26.04, Debian 12/13."; exit 1;;
 esac
 # Never compile on the target server.
-apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl tar wireguard-tools iproute2 ethtool nftables procps
+install_deps() {
+ apt-get update
+ DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl tar wireguard-tools iproute2 ethtool nftables procps
+}
+if [[ -z "${ECHOGUARD_UPDATE_FROM:-}" ]];then install_deps;fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 name="echoguard-linux-$distro-$arch.tar.gz"
@@ -42,7 +45,18 @@ curl -fLS --retry 3 "$base/$name.sha256" -o "$tmp/$name.sha256"
 (cd "$tmp";sha256sum --strict -c "$name.sha256")
 mkdir "$tmp/bundle"
 tar -xzf "$tmp/$name" -C "$tmp/bundle" --no-same-owner --no-same-permissions
-"$tmp/bundle/echoguard" --version
+candidate="$("$tmp/bundle/echoguard" --version)"
+echo "$candidate"
+if [[ -n "${ECHOGUARD_UPDATE_FROM:-}" ]];then
+ current="$ECHOGUARD_UPDATE_FROM"
+ next="${candidate#echoguard }"
+ [[ "$next" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || { echo "Invalid release binary version: $candidate";exit 1; }
+ if [[ "$current" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] && dpkg --compare-versions "${next#v}" le "${current#v}";then
+  echo "No newer release available (installed $current, latest $next). No changes made."
+  exit 0
+ fi
+ install_deps
+fi
 if ! command -v tuctl >/dev/null;then
  if ldd "$tmp/bundle/tuctl" 2>&1 | grep -q 'not found';then echo "Backend library/ABI mismatch; install compatible upstream tuctl before proceeding.";exit 1;fi
  install -m 755 "$tmp/bundle/tuctl" /usr/local/sbin/tuctl

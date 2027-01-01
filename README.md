@@ -30,6 +30,14 @@ Run `echoguard` as root. On A select **Create tunnel**. The wizard suggests a fr
 
 To get or refresh an invitation: **Tunnel management → select tunnel → SetUp Link** on A. The private link contains B's private key/PSK and is valid for 24 hours. Do not share it publicly. Offline expiry is not a distributed one-time-use guarantee.
 
+## Status and updates
+
+**Tunnel management → select tunnel → Status** displays the current status, actual daemon error, last recorded error and timestamp, endpoint details, last handshake, and byte counters. It refreshes automatically and can be scrolled. Running tunnels are green, waiting/stale/error/not-applied are red, and explicitly stopped tunnels are orange. Error history is retained in the root-owned state directory until tunnel deletion. The list shows runtime state, not just whether a config is enabled.
+
+Delete, Stop, Restart and Update actions require explicit confirmation (default No); delete can be confirmed using Y or the arrow-key dialog. Use `echoguard tunnel status blu` for JSON details or `echoguard status` for the overall list.
+
+**Update EchoGuard** in the main menu checks the latest published release with the installer, verifies the release checksum and avoids installing the same or an older version. Installing a newer release restarts the EchoGuard service and briefly interrupts its managed tunnels. Existing config files and Tutu are retained. Run `echoguard` again after the update.
+
 ## Routing
 
 The default WireGuard AllowedIPs is now `0.0.0.0/0` for the one authenticated peer in each interface. EchoGuard uses raw WireGuard configuration and does not add a default route. Routing is explicitly controlled by Linux or the optional YAML routes list, so adding a host route to a named tunnel is enough to authorize WireGuard encryption for that destination.
@@ -68,5 +76,5 @@ echoguard
 - Dedicated policy table per UDP port, full fwmark and destination match. No default route changes. Optional CIDR routes are checked for overlaps. Tutu may be initialized when absent and when both TC hook sites are clear; existing Tutu role conflicts are rejected.
 - On orderly shutdown, owned resources are removed, shared Tutu programs and pre-existing mappings remain. If the daemon is killed or kernel cleanup fails, stale owned resources may require manual cleanup before restart. No broad flushes.
 - Profiles are initial MTU/keepalive presets, not measured tuning; restricted profile is IPv4 only and may be unsuitable for some traffic. Test handshake and MTU before production.
-- Current alpha: interactive terminal home, list/status/diagnose, offline link, port parser, TCP+UDP/PROXY relay, watcher and rollback attempt, installer and tag workflow. Automatic failover, full IPsec forwarding, advanced statistics, self-healing, hardened crash recovery, in-place upgrade and live network integration qualification are not complete.
+- Current alpha: interactive terminal home, list/status/diagnose, offline link, port parser, TCP+UDP/PROXY relay, watcher and rollback attempt, installer and tag workflow. Automatic failover, full IPsec forwarding, advanced statistics, self-healing, hardened crash recovery, zero-downtime upgrade and live network integration qualification are not complete.
 - PROXY receiver must explicitly support the selected version. Only authorized destinations and clients should be exposed. A local firewall is still your responsibility.

@@ -30,6 +30,7 @@ var input=bufio.NewReader(os.Stdin)
 func ask(label,def string)string{
  fmt.Fprintf(os.Stderr,"%s [%s]: ",label,def);s,e:=input.ReadString('\n');if e!=nil&&len(s)==0{return def};s=strings.TrimSpace(s);if s==""{return def};return s
 }
+func confirm(label string)bool{answer:=strings.ToLower(ask(label+" (y/N)","N"));return answer=="y"||answer=="yes"}
 func namePath(name string)(string,error){if !config.NameRE.MatchString(name)||name=="config"{return "",errors.New("invalid tunnel name")};return filepath.Join(dir,name+".yaml"),nil}
 func read(name string)(config.Config,error){p,e:=namePath(name);if e!=nil{return config.Config{},e};return config.Read(p)}
 func root()error{if os.Geteuid()!=0{return errors.New("run this command as root")};return nil}
@@ -104,14 +105,15 @@ func join(args []string)error{
 }
 func withName(args []string)(string,error){if len(args)==0{n:=ask("Tunnel name","");if n==""{return "",errors.New("name required")};return n,nil};if len(args)!=1{return "",errors.New("provide one tunnel name")};return args[0],nil}
 func tunnel(args []string)error{
- if len(args)==0{return errors.New("tunnel list|start|stop|restart|delete|edit|join-link|diagnose|exit")}
+ if len(args)==0{return errors.New("tunnel list|status|start|stop|restart|delete|edit|join-link|diagnose|exit")}
  cmd:=args[0];args=args[1:]
  switch cmd{
  case "list":return show(false)
- case "start","stop","restart","edit","delete","join-link","diagnose","exit":
-  if cmd=="delete"&&len(args)==2&&args[1]=="--yes"{p,e:=namePath(args[0]);if e!=nil{return e};return lockEdit(func()error{if e=os.Remove(p);e!=nil{return e};_ = os.Remove(filepath.Join(dir,"state",args[0]+".join"));return nil})}
+ case "status","start","stop","restart","edit","delete","join-link","diagnose","exit":
+  if cmd=="delete"&&len(args)==2&&args[1]=="--yes"{p,e:=namePath(args[0]);if e!=nil{return e};return lockEdit(func()error{if e=os.Remove(p);e!=nil{return e};_ = os.Remove(filepath.Join(dir,"state",args[0]+".join"));_ = os.Remove(filepath.Join(dir,"state",args[0]+".error.json"));return nil})}
   name,e:=withName(args);if e!=nil{return e};p,e:=namePath(name);if e!=nil{return e}
   switch cmd{
+  case "status":return tunnelStatus(name)
   case "join-link":return setupLink(name,false)
   case "exit":return lockEdit(func()error{c,e:=read(name);if e!=nil{return e};def:="yes";if c.Exit{def="no"};answer:=strings.ToLower(ask("Enable Internet exit (SNAT + global IPv4 forwarding; yes/no)",def));if answer!="yes"&&answer!="no"{return errors.New("answer yes or no")};c.Exit=answer=="yes";return config.Write(dir,c,false)})
   case "diagnose":return diagnose(name)
@@ -119,7 +121,7 @@ func tunnel(args []string)error{
    if e=root();e!=nil{return e};if _,e=read(name);e!=nil{return e}
    editor:=strings.Fields(os.Getenv("EDITOR"));if len(editor)==0{editor=[]string{"nano"}}
    c:=exec.Command(editor[0],append(editor[1:],p)...);c.Stdin=os.Stdin;c.Stdout=os.Stdout;c.Stderr=os.Stderr;return c.Run()
-  case "delete":if ask("Type tunnel name to confirm deletion","")!=name{return errors.New("cancelled")};return tunnel([]string{"delete",name,"--yes"})
+  case "delete":if !confirm("Delete tunnel "+name+" and its saved configuration?"){return nil};return tunnel([]string{"delete",name,"--yes"})
   default:return lockEdit(func()error{c,e:=read(name);if e!=nil{return e};switch cmd{case "start":c.Enabled=true;case "stop":c.Enabled=false;case "restart":if !c.Enabled{return errors.New("tunnel disabled; start it first")};return os.Chtimes(p,time.Now(),time.Now())};return config.Write(dir,c,false)})
   }
  default:return errors.New("unknown tunnel command")
@@ -128,7 +130,7 @@ func tunnel(args []string)error{
 func ports(args []string)error{
  if len(args)==0{return errors.New("port add|edit|remove|list|clear")}
  cmd:=args[0];args=args[1:]
- if cmd=="menu"{n:=ask("Tunnel name","");action:=ask("Action (list/add/edit/remove/clear)","list");if action=="list"||action=="clear"{return ports([]string{action,n})};m:=ask("Mapping expression","");if action=="edit"{return ports([]string{action,n,m,ask("Replacement mapping","")})};return ports([]string{action,n,m})}
+ if cmd=="menu"{n:=ask("Tunnel name","");action:=ask("Action (list/add/edit/remove/clear)","list");if action=="list"||action=="clear"{if action=="clear"&&!confirm("Clear all port mappings for "+n+"?"){return nil};return ports([]string{action,n})};m:=ask("Mapping expression","");if action=="edit"{return ports([]string{action,n,m,ask("Replacement mapping","")})};return ports([]string{action,n,m})}
  if len(args)<1{return errors.New("tunnel name required")};name:=args[0];args=args[1:]
  if cmd=="list"{c,e:=read(name);if e!=nil{return e};for _,m:=range c.Ports{fmt.Println(m)};return nil}
  return lockEdit(func()error{
@@ -149,8 +151,34 @@ func show(asJSON bool)error{
  sort.Slice(s,func(i,j int)bool{return s[i].Name<s[j].Name})
  if asJSON{b,_:=json.MarshalIndent(s,"","  ");fmt.Println(string(b));return nil}
  fmt.Printf("%-15s %-10s %-20s %-20s %-10s %-10s\n","TUNNEL","STATUS","LOCAL","REMOTE","RX bytes","TX bytes")
- for _,v:=range s{fmt.Printf("%-15s %-10s %-20s %-20s %-10d %-10d\n",v.Name,v.Status,v.Local,v.Remote,v.RX,v.TX);fmt.Printf("  UID=%d PORT=%d MTU=%d mappings=%d",v.UID,v.Port,v.MTU,v.Mappings);if v.LastHandshake>0{fmt.Printf(" last-handshake=%s",time.Since(time.Unix(v.LastHandshake,0)).Round(time.Second))};fmt.Println();if v.Error!=""{fmt.Println("  ",v.Error)}}
+ for _,v:=range s{fmt.Printf("%-15s %-10s %-20s %-20s %-10d %-10d\n",v.Name,v.Status,v.Local,v.Remote,v.RX,v.TX);fmt.Printf("  UID=%d PORT=%d MTU=%d mappings=%d",v.UID,v.Port,v.MTU,v.Mappings);if v.LastHandshake>0{fmt.Printf(" last-handshake=%s",time.Since(time.Unix(v.LastHandshake,0)).Round(time.Second))};fmt.Println();if v.Error!=""{fmt.Println("  Current error:",v.Error)};if v.LastError!=""&&v.LastError!=v.Error{fmt.Println("  Last error:",v.LastError)};if v.LastErrorAt>0{fmt.Println("  Last error time:",time.Unix(v.LastErrorAt,0).Format(time.RFC3339))}}
  return nil
+}
+func tunnelStatus(name string)error{
+ states,e:=engine.ReadStatus(runtimeDir)
+ if e==nil{for _,s:=range states{if s.Name==name{b,e:=json.MarshalIndent(s,"","  ");if e!=nil{return e};fmt.Println(string(b));return nil}}}
+ c,e:=read(name);if e!=nil{return e}
+ status:="not applied";if !c.Enabled{status="stopped"}
+ s:=engine.State{Name:name,Status:status,Role:c.Role,Local:c.Tunnel.LocalAddr,Remote:c.Tunnel.RemoteAddr,Outer:c.Network.RemoteIP,UID:c.Tunnel.UID,Port:c.Tunnel.Port,MTU:c.Tunnel.MTU,Error:"No daemon runtime status available"}
+ if b,e:=os.ReadFile(filepath.Join(dir,"state",name+".error.json"));e==nil{var h struct{Message string `json:"message"`;At int64 `json:"at"`};if json.Unmarshal(b,&h)==nil{s.LastError=h.Message;s.LastErrorAt=h.At}}
+ b,e:=json.MarshalIndent(s,"","  ");if e!=nil{return e};fmt.Println(string(b));return nil
+}
+func updateEchoGuard(interactive bool)error{
+ if e:=root();e!=nil{return e}
+ if interactive&&!confirm("Update EchoGuard? The service may restart."){return nil}
+ tmp,e:=os.MkdirTemp("","echoguard-update-");if e!=nil{return e};defer os.RemoveAll(tmp)
+ installer:=filepath.Join(tmp,"install.sh")
+ download:=exec.Command("curl","-fLS","--retry","3","--connect-timeout","15","--max-time","120","https://raw.githubusercontent.com/LordDeveloper/echoguard/master/install.sh","-o",installer)
+ download.Stdout=os.Stdout;download.Stderr=os.Stderr
+ if e=download.Run();e!=nil{return fmt.Errorf("download installer: %w",e)}
+ cmd:=exec.Command("bash",installer)
+ for _,v:=range os.Environ(){if !strings.HasPrefix(v,"ECHOGUARD_VERSION=")&&!strings.HasPrefix(v,"ECHOGUARD_UPDATE_FROM="){cmd.Env=append(cmd.Env,v)}}
+ cmd.Env=append(cmd.Env,"ECHOGUARD_UPDATE_FROM="+version,"ECHOGUARD_VERSION=latest")
+ cmd.Stdin=os.Stdin;cmd.Stdout=os.Stdout;cmd.Stderr=os.Stderr
+ e=cmd.Run()
+ if e!=nil{fmt.Fprintln(os.Stderr,"Update failed:",e)}else{fmt.Println("Update check complete. Run echoguard to open the installed version.")}
+ if !interactive{ask("Press Enter to continue","")}
+ return e
 }
 func diagnose(name string)error{
  c,e:=read(name);if e!=nil{return e};r:=engine.Exec{}
@@ -175,6 +203,8 @@ func run(a []string)error{
  if len(a)==0{return tui.Run(dir,runtimeDir,version)}
  switch a[0]{
  case "__create":return add(a[1:])
+ case "__update":return updateEchoGuard(false)
+ case "update":return updateEchoGuard(true)
  case "__setup-link":if len(a)!=2{return errors.New("tunnel name required")};return setupLink(a[1],true)
  case "--version","version":fmt.Println("echoguard",version);return nil
  case "daemon":if e:=root();e!=nil{return e};ctx,cancel:=signal.NotifyContext(context.Background(),syscall.SIGTERM,syscall.SIGINT);defer cancel();return (&engine.Daemon{Dir:dir,Runtime:runtimeDir,Runner:engine.Exec{}}).Run(ctx)
@@ -184,7 +214,7 @@ func run(a []string)error{
  case "status","stats":return show(len(a)>1&&a[1]=="--json")
  case "doctor":return doctor()
  case "service":return service(a[1:])
- case "help","--help","-h":fmt.Println("echoguard [tunnel|join|port|status|stats|doctor|service|version]");return nil
+ case "help","--help","-h":fmt.Println("echoguard [tunnel|join|port|status|stats|doctor|service|update|version]");return nil
  default:return errors.New("unknown command; use echoguard help")
  }
 }
