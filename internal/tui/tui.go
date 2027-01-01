@@ -44,7 +44,7 @@ var actions=[]item{
 }
 type tick time.Time
 type returned struct{err error; update bool; deleted,kind,output string}
-type Model struct{Cursor,Page,TunnelCursor,ActionCursor,PortCursor,Width,Height,StatusOffset,StatusBack,ConfirmOffset int;Dir,Runtime,Version,Name string;States []engine.State;Err string; ConfirmTitle string; ConfirmArgs []string; ConfirmYes,Updated,DaemonAvailable bool; PendingDeletes map[string]bool; Form *wizard; FormKind string; Link *linkView; Busy bool; OutputTitle,Output,SecretLink,PrintLink string; OutputOffset int; Diagnostics []DiagnosticSection; PortEditor PortEditor; JoinStage int; JoinStarted time.Time}
+type Model struct{Cursor,Page,TunnelCursor,ActionCursor,PortCursor,PortOffset,Width,Height,StatusOffset,StatusBack,ConfirmOffset int;Dir,Runtime,Version,Name string;States []engine.State;Err string; ConfirmTitle string; ConfirmArgs []string; ConfirmYes,Updated,DaemonAvailable bool; PendingDeletes map[string]bool; Form *wizard; FormKind string; Link *linkView; Busy bool; OutputTitle,Output,SecretLink,PrintLink string; OutputOffset int; Diagnostics []DiagnosticSection; PortEditor PortEditor; JoinStage int; JoinStarted time.Time}
 func refresh()tea.Cmd{return tea.Tick(time.Second,func(t time.Time)tea.Msg{return tick(t)})}
 func (m Model) Init()tea.Cmd{return refresh()}
 func (m *Model) reload(){
@@ -113,7 +113,7 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
    link:=*m.Link;link.height=m.bodyHeight();next,cmd:=link.Update(v);updated:=next.(linkView);m.Link=&updated;if updated.printRequest{m.PrintLink=updated.link;return m,tea.Quit};return m,cmd
   }
   if m.OutputTitle!=""{
-   switch key{case "esc","enter","q","0":m.OutputTitle="";m.Output="";m.Diagnostics=nil;m.OutputOffset=0;m.Err="";case "up","k":m.OutputOffset--;case "down","j":m.OutputOffset++;case "pgup":m.OutputOffset-=m.statusLimit();case "pgdown":m.OutputOffset+=m.statusLimit()}
+   switch key{case "esc","enter","q","0":m.OutputTitle="";m.Output="";m.Diagnostics=nil;m.OutputOffset=0;m.Err="";case "up","k":m.OutputOffset--;case "down","j":m.OutputOffset++;case "pgup":m.OutputOffset-=m.statusLimit();case "pgdown":m.OutputOffset+=m.statusLimit();case "home":m.OutputOffset=0;case "end":m.OutputOffset=len(m.outputLines())}
    max:=len(m.outputLines())-m.statusLimit();if m.OutputOffset>max{m.OutputOffset=max};if m.OutputOffset<0{m.OutputOffset=0};return m,nil
   }
   if m.ConfirmTitle!=""{
@@ -132,6 +132,9 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
    max:=len(m.statusLines(contentWidth(m.Width)))-m.statusLimit();if m.StatusOffset>max{m.StatusOffset=max};if m.StatusOffset<0{m.StatusOffset=0};return m,nil
   }
   if key=="esc"||key=="q"||key=="0"{if m.Page==0{return m,tea.Quit};if m.Page==4{m.Page=0}else if m.Page==5{m.Page=2}else{m.Page--};m.Err="";return m,nil}
+  if m.Page==5&&(key=="pgup"||key=="pgdown"||key=="left"||key=="right"){
+   delta:=m.portPageSize(m.bodyHeight());if key=="pgup"||key=="left"{delta=-delta};m.scrollPorts(delta);return m,nil
+  }
   var pos *int;var n int
   switch m.Page{case 0:pos=&m.Cursor;n=len(items);case 1,4:pos=&m.TunnelCursor;n=len(m.States);case 2:pos=&m.ActionCursor;n=len(actions);case 5:pos=&m.PortCursor;n=len(portActions)}
   if n>0{
@@ -180,6 +183,7 @@ func(m Model)bodyView(h int)string{
  if m.OutputTitle!=""{return m.outputView()}
  if m.Page==3{return m.statusView()}
  if m.ConfirmTitle!=""{return m.confirmView()}
+ if m.Page==5{return m.portView(h)}
  var b strings.Builder;w:=contentWidth(m.Width)
  var count,cursor int
  switch m.Page{
@@ -194,9 +198,6 @@ func(m Model)bodyView(h int)string{
   compactHeader(&b,w,"Manage tunnel — "+m.Name)
   for _,s:=range m.States{if s.Name==m.Name{if h==0||h>=14{writeLines(&b,infoTable([]tableRow{{"Interface",s.Name,"117"},{"Status",statusLabel(s.Status),statusColor(s.Status)}},w));b.WriteByte('\n')}else{b.WriteString(colored(clipCell("Status: "+statusLabel(s.Status),w),statusColor(s.Status))+"\n")};break}}
   count,cursor=len(actions),m.ActionCursor
- case 5:
-  compactHeader(&b,w,"Port mapping — "+m.Name)
-  count,cursor=len(portActions),m.PortCursor
  }
  // Keep menu entries on consecutive rows; reserve whitespace for sections.
  footer:=2;var errLines []string
@@ -210,7 +211,6 @@ func(m Model)bodyView(h int)string{
    num:=fmt.Sprint(n+1);if n==len(items)-1{num="0"};menuLine(&b,num+") "+items[n].label,n==cursor,n,w)
   case 1,4:tunnelLine(&b,m.States[n],n==cursor,w,m.Page==4)
   case 2:menuLine(&b,fmt.Sprintf("%d) %s",n+1,actions[n].label),n==cursor,n,w)
-  case 5:menuLine(&b,fmt.Sprintf("%d) %s",n+1,portActions[n].label),n==cursor,n,w)
   }
  }
  if len(errLines)>0{b.WriteByte('\n');for _,line:=range errLines{b.WriteString(red.Render(line)+"\n")}}

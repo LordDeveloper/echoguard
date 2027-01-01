@@ -1,6 +1,7 @@
 package tui
 
 import(
+ "fmt"
  "strings"
  "testing"
  tea "github.com/charmbracelet/bubbletea"
@@ -38,4 +39,16 @@ func TestDiagnosticResultTable(t *testing.T){
  m:=Model{Width:80,Height:30,Name:"blu"}
  next,_:=m.processReturned(returned{kind:"diagnostics",output:`[{"Title":"WireGuard","Rows":[{"Label":"Status","Value":"Unavailable","Color":"203"}]}]`})
  if !strings.Contains(next.View(),"│")||!strings.Contains(next.View(),"Unavailable"){t.Fatal("missing diagnostic table")}
+}
+
+func TestBPFJoinFailureSummaryAndFullTrace(t *testing.T){
+ msg:="Configuration saved, but daemon apply failed: tuctl load iface eth0: exit status 1\nlibbpf: loading program\n"+strings.Repeat("21: (bf) r4 = r2\n",100)+"invalid access to packet, off=42 size=4\nlibbpf: failed to load BPF skeleton"
+ m:=Model{Width:100,Height:45}
+ next,_:=m.processReturned(returned{kind:"join",err:fmt.Errorf("exit status 1"),output:msg})
+ if next.OutputTitle!="Join failed"||next.Output!=msg||len(next.Diagnostics)==0{t.Fatal("failure must preserve full trace")}
+ lines:=strings.Join(next.outputLines(),"\n")
+ if !strings.Contains(lines,"Error summary")||!strings.Contains(lines,"invalid access to packet")||!strings.Contains(lines,"Full log"){t.Fatal("missing verifier summary or full trace")}
+ if strings.Index(lines,"Final messages")>strings.Index(lines,"Full log"){t.Fatal("summary must precede trace")}
+ out,_:=next.Update(tea.KeyMsg{Type:tea.KeyEnd})
+ if out.(Model).OutputOffset==0{t.Fatal("End must jump to final verifier lines")}
 }

@@ -240,15 +240,13 @@ The L2TP shortcut only expands the three UDP ports. Full L2TP/IPsec, NAT-T and r
 
 ### Manage mappings from the terminal UI
 
-Select **Tunnel management → eg → Port mapping**:
+Select **Tunnel management → eg → Port mapping**. Saved rules appear immediately in a rounded, colour-coded table with protocol, bind IPv4, listening and target ports, and PROXY protocol version. Use Page Up / Page Down to browse longer lists. Narrow terminals show compact columns or the saved expression.
 
 | Action | Purpose |
 | :--- | :--- |
-| List mappings | Show saved expressions in a table |
-| Add mapping | Enter a new expression, such as `udp://27015=27016` |
-| Edit mapping | Select an existing expression and enter its replacement |
-| Remove mapping | Select an expression and confirm its removal |
-| Clear all mappings | Confirm removal of all mappings for this tunnel |
+| Add | Enter a new expression, such as `udp://27015=27016` |
+| Edit | Select an existing expression and enter its replacement |
+| Remove | Select a rule or Remove all ports, then confirm |
 
 Changes are validated and saved to `/etc/echoguard/eg.yaml`. The daemon reapplies only the selected tunnel.
 

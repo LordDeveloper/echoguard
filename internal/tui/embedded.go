@@ -109,7 +109,8 @@ func (m Model) finishForm(w wizard)(Model,tea.Cmd){
  case "port-add":return m.runPortEdit("add",m.Name,v[0])
  case "port-edit":return m.runPortEdit("edit",m.Name,v[0],v[1])
  case "port-remove":
-  return m.confirmPortEdit("Remove mapping "+v[0]+" from "+m.Name+"?","remove",v[0])
+  if v[0]==allPortsChoice{return m.confirmPortEdit("Remove all ports from "+m.Name+"?","clear")}
+  return m.confirmPortEdit("Remove "+v[0]+" from "+m.Name+"?","remove",v[0])
  }
  return m,nil
 }
@@ -123,7 +124,7 @@ func (m Model) processReturned(v returned)(Model,tea.Cmd){
  m.Busy=false;m.Diagnostics=nil;m.JoinStage=0;m.JoinStarted=time.Time{}
  if v.err!=nil{
   msg:=strings.TrimSpace(v.output);if msg==""{msg=v.err.Error()}
-  m.OutputTitle="Command failed";if v.kind=="join"{m.OutputTitle="Join failed"};m.Output="";m.Diagnostics=[]DiagnosticSection{{Title:"Error",Rows:[]DiagnosticRow{{Label:"Details",Value:msg,Color:"203"}}}};m.OutputOffset=0
+  m.OutputTitle="Command failed";if v.kind=="join"{m.OutputTitle="Join failed"};m.Diagnostics,m.Output=failureDetails(msg);m.OutputOffset=0
   return m,nil
  }
  switch v.kind{
@@ -150,12 +151,16 @@ func (m Model) processReturned(v returned)(Model,tea.Cmd){
 }
 func (m Model) outputLines()[]string{
  w:=contentWidth(m.Width)
- if len(m.Diagnostics)>0{return DiagnosticLines(m.Diagnostics,w)}
+ if len(m.Diagnostics)>0{
+  lines:=DiagnosticLines(m.Diagnostics,w)
+  if strings.TrimSpace(m.Output)!=""{lines=append(lines,"",heading("Full log"));lines=append(lines,wrapStatus(strings.Split(strings.TrimSpace(m.Output),"\n"),w)...)}
+  return lines
+ }
  return wrapStatus(strings.Split(strings.TrimSpace(m.Output),"\n"),w)
 }
 func (m Model) outputView()string{
  var b strings.Builder;w:=contentWidth(m.Width);compactHeader(&b,w,m.OutputTitle)
  lines:=m.outputLines();limit:=m.statusLimit();start:=m.OutputOffset
  if max:=len(lines)-limit;start>max{start=max};if start<0{start=0};end:=start+limit;if end>len(lines){end=len(lines)}
- writeLines(&b,lines[start:end]);b.WriteString("\n"+keyHelp(w,keyHint{"↑/↓","Scroll"},keyHint{"Enter","Back"},keyHint{"Esc","Back"}));return b.String()
+ writeLines(&b,lines[start:end]);b.WriteString("\n"+keyHelp(w,keyHint{"↑/↓","Scroll"},keyHint{"Home/End","First/Last"},keyHint{"Esc","Back"}));return b.String()
 }
