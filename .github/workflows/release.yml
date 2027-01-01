@@ -2,7 +2,7 @@ name: Release
 on:
   push:
     branches: [master, main]
-    paths: ['VERSION']
+    paths: ['VERSION', '.github/workflows/release.yml', 'scripts/build-backend.sh']
     tags: ['v*']
   workflow_dispatch:
 permissions:
@@ -52,16 +52,25 @@ jobs:
           cache: false
       - run: go mod tidy
       - run: go test ./...
-      - env:
+      - name: Build EchoGuard
+        env:
           VERSION: ${{ needs.version.outputs.tag }}
           ARCH: ${{ matrix.arch }}
         run: |
           mkdir -p bundle dist
-          CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o bundle/echoguard ./cmd/echoguard
+          # Container checkouts may have a different owner/HOME than the Go process.
+          # Version and exact source revision are provided explicitly instead of automatic VCS stamping.
+          CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -buildvcs=false -trimpath -ldflags "-s -w -X main.version=$VERSION" -o bundle/echoguard ./cmd/echoguard
+          printf '%s\n' "$GITHUB_SHA" > bundle/ECHOGUARD-REVISION
           cp packaging/echoguard.service bundle/
-          bash scripts/build-backend.sh bundle
           bundle/echoguard --version
+      - name: Build Tutu eBPF backend
+        run: bash scripts/build-backend.sh bundle
+      - name: Validate binaries
+        run: |
+          test -x bundle/echoguard
           test -x bundle/tuctl
+          bundle/echoguard --version
       - env:
           DISTRO: ${{ matrix.distro.name }}
           ARCH: ${{ matrix.arch }}
