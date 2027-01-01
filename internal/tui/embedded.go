@@ -52,13 +52,11 @@ func (m Model) activate(args []string)(Model,tea.Cmd){
   return m.openForm("join",newJoinWizard())
  case "__setup-link":return m.launch([]string{"tunnel","join-link",args[1]},"","link")
  case "doctor":return m.launch(args,"","output")
- case "port":
-  if len(args)==2&&args[1]=="menu"{
-   var tunnels []choice
-   for _,s:=range m.States{if _,e:=os.Stat(filepath.Join(m.Dir,s.Name+".yaml"));e==nil{tunnels=append(tunnels,choice{s.Name,s.Name})}}
-   if len(tunnels)==0{m.Err="No tunnels configured";return m,nil}
-   return m.openForm("port",wizard{title:"Port mapping",fields:[]field{{title:"Select tunnel",choices:tunnels},{title:"Select action",choices:[]choice{{"list","List mappings"},{"add","Add mapping"},{"edit","Edit mapping"},{"remove","Remove mapping"},{"clear","Clear mappings"}}}}})
-  }
+ case "port-menu":
+  return m.openPortMenu()
+ case "port-operation":
+  if len(args)<3||args[2]!=m.Name{m.Err="Invalid port mapping selection";return m,nil}
+  return m.runPortEdit(args[1],args[2],args[3:]...)
  case "service":
   if len(args)==2&&args[1]=="menu"{return m.openForm("service",wizard{title:"Service management",fields:[]field{{title:"Select action",choices:[]choice{{"status","Status"},{"start","Start"},{"stop","Stop"},{"restart","Restart"}}}}})}
  case "tunnel":
@@ -108,14 +106,10 @@ func (m Model) finishForm(w wizard)(Model,tea.Cmd){
  case "service":
   if v[0]=="stop"||v[0]=="restart"{m.ConfirmTitle="Confirm service "+v[0]+"?";m.ConfirmArgs=[]string{"service",v[0]};m.ConfirmYes=false;return m,nil}
   return m.launch([]string{"service",v[0]},"","output")
- case "port":
-  m.PortArgs=[]string{"port",v[1],v[0]}
-  if v[1]=="list"{return m.launch(m.PortArgs,"","output")}
-  if v[1]=="clear"{m.ConfirmTitle="Clear all mappings for "+v[0]+"?";m.ConfirmArgs=m.PortArgs;m.ConfirmYes=false;return m,nil}
-  fields:=[]field{{title:"Mapping expression",validate:nonempty}}
-  if v[1]=="edit"{fields=append(fields,field{title:"Replacement mapping",validate:nonempty})}
-  return m.openForm("port-edit",wizard{title:"Port mapping — "+v[0],fields:fields})
- case "port-edit":return m.launch(append(m.PortArgs,v...),"","output")
+ case "port-add":return m.runPortEdit("add",m.Name,v[0])
+ case "port-edit":return m.runPortEdit("edit",m.Name,v[0],v[1])
+ case "port-remove":
+  return m.confirmPortEdit("Remove mapping "+v[0]+" from "+m.Name+"?","remove",v[0])
  }
  return m,nil
 }

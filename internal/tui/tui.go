@@ -20,7 +20,6 @@ var items=[]item{
  {"Create tunnel",[]string{"__create"}},
  {"Join tunnel",[]string{"join"}},
  {"Tunnel management",nil},
- {"Port mapping",[]string{"port","menu"}},
  {"Live statistics",nil},
  {"Diagnostics",[]string{"doctor"}},
  {"Configuration / service",[]string{"service","menu"}},
@@ -30,6 +29,7 @@ var items=[]item{
 var actions=[]item{
  {"Status",nil},
  {"SetUp Link",[]string{"__setup-link"}},
+ {"Port mapping",[]string{"port-menu"}},
  {"Edit configuration",[]string{"tunnel","edit"}},
  {"Change B endpoint",[]string{"tunnel","endpoint"}},
  {"TCP MSS",[]string{"tunnel","mss"}},
@@ -44,7 +44,7 @@ var actions=[]item{
 }
 type tick time.Time
 type returned struct{err error; update bool; deleted,kind,output string}
-type Model struct{Cursor,Page,TunnelCursor,ActionCursor,Width,Height,StatusOffset,StatusBack,ConfirmOffset int;Dir,Runtime,Version,Name string;States []engine.State;Err string; ConfirmTitle string; ConfirmArgs []string; ConfirmYes,Updated,DaemonAvailable bool; PendingDeletes map[string]bool; Form *wizard; FormKind string; Link *linkView; Busy bool; OutputTitle,Output,SecretLink,PrintLink string; OutputOffset int; Diagnostics []DiagnosticSection; PortArgs []string; JoinStage int; JoinStarted time.Time}
+type Model struct{Cursor,Page,TunnelCursor,ActionCursor,PortCursor,Width,Height,StatusOffset,StatusBack,ConfirmOffset int;Dir,Runtime,Version,Name string;States []engine.State;Err string; ConfirmTitle string; ConfirmArgs []string; ConfirmYes,Updated,DaemonAvailable bool; PendingDeletes map[string]bool; Form *wizard; FormKind string; Link *linkView; Busy bool; OutputTitle,Output,SecretLink,PrintLink string; OutputOffset int; Diagnostics []DiagnosticSection; PortEditor PortEditor; JoinStage int; JoinStarted time.Time}
 func refresh()tea.Cmd{return tea.Tick(time.Second,func(t time.Time)tea.Msg{return tick(t)})}
 func (m Model) Init()tea.Cmd{return refresh()}
 func (m *Model) reload(){
@@ -131,9 +131,9 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
    switch key{case "esc","q","0":m.Page=m.StatusBack;if m.Page==0{m.Page=2};case "up","k":m.StatusOffset--;case "down","j":m.StatusOffset++;case "pgup":m.StatusOffset-=m.statusLimit();case "pgdown":m.StatusOffset+=m.statusLimit()}
    max:=len(m.statusLines(contentWidth(m.Width)))-m.statusLimit();if m.StatusOffset>max{m.StatusOffset=max};if m.StatusOffset<0{m.StatusOffset=0};return m,nil
   }
-  if key=="esc"||key=="q"||key=="0"{if m.Page==0{return m,tea.Quit};if m.Page==4{m.Page=0}else{m.Page--};m.Err="";return m,nil}
+  if key=="esc"||key=="q"||key=="0"{if m.Page==0{return m,tea.Quit};if m.Page==4{m.Page=0}else if m.Page==5{m.Page=2}else{m.Page--};m.Err="";return m,nil}
   var pos *int;var n int
-  switch m.Page{case 0:pos=&m.Cursor;n=len(items);case 1,4:pos=&m.TunnelCursor;n=len(m.States);case 2:pos=&m.ActionCursor;n=len(actions)}
+  switch m.Page{case 0:pos=&m.Cursor;n=len(items);case 1,4:pos=&m.TunnelCursor;n=len(m.States);case 2:pos=&m.ActionCursor;n=len(actions);case 5:pos=&m.PortCursor;n=len(portActions)}
   if n>0{
    switch key{
    case "up","k":*pos=(*pos+n-1)%n
@@ -142,7 +142,7 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
     m.Err=""
     switch m.Page{
     case 0:
-     if m.Cursor==2{m.Page=1;m.reload();return m,nil};if m.Cursor==4{m.Page=4;m.reload();return m,nil}
+     if items[m.Cursor].label=="Tunnel management"{m.Page=1;m.reload();return m,nil};if items[m.Cursor].label=="Live statistics"{m.Page=4;m.reload();return m,nil}
      i:=items[m.Cursor];if i.args==nil{return m,tea.Quit};if i.args[0]=="__update"{m.ConfirmTitle="Update EchoGuard? The service will restart if a newer release is installed.";m.ConfirmArgs=i.args;m.ConfirmYes=false;return m,nil};return m.activate(i.args)
     case 1:
      m.Name=m.States[m.TunnelCursor].Name;m.Page=2;m.ActionCursor=0
@@ -159,6 +159,7 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
      }
      if m.ConfirmTitle!=""{m.ConfirmArgs=args;m.ConfirmYes=false;return m,nil}
      return m.activate(args)
+    case 5:return m.portAction(portActions[m.PortCursor].action)
     }
    default:
     if len(key)==1&&key[0]>='1'&&int(key[0]-'1')<n{*pos=int(key[0]-'1')}
@@ -193,6 +194,9 @@ func(m Model)bodyView(h int)string{
   compactHeader(&b,w,"Manage tunnel — "+m.Name)
   for _,s:=range m.States{if s.Name==m.Name{if h==0||h>=14{writeLines(&b,infoTable([]tableRow{{"Interface",s.Name,"117"},{"Status",statusLabel(s.Status),statusColor(s.Status)}},w));b.WriteByte('\n')}else{b.WriteString(colored(clipCell("Status: "+statusLabel(s.Status),w),statusColor(s.Status))+"\n")};break}}
   count,cursor=len(actions),m.ActionCursor
+ case 5:
+  compactHeader(&b,w,"Port mapping — "+m.Name)
+  count,cursor=len(portActions),m.PortCursor
  }
  // Keep menu entries on consecutive rows; reserve whitespace for sections.
  footer:=2;var errLines []string
@@ -206,6 +210,7 @@ func(m Model)bodyView(h int)string{
    num:=fmt.Sprint(n+1);if n==len(items)-1{num="0"};menuLine(&b,num+") "+items[n].label,n==cursor,n,w)
   case 1,4:tunnelLine(&b,m.States[n],n==cursor,w,m.Page==4)
   case 2:menuLine(&b,fmt.Sprintf("%d) %s",n+1,actions[n].label),n==cursor,n,w)
+  case 5:menuLine(&b,fmt.Sprintf("%d) %s",n+1,portActions[n].label),n==cursor,n,w)
   }
  }
  if len(errLines)>0{b.WriteByte('\n');for _,line:=range errLines{b.WriteString(red.Render(line)+"\n")}}
@@ -222,4 +227,4 @@ func(m Model)confirmView()string{
 }
 func (m Model) confirmLimit()int{if m.Height==0{return 100};n:=m.bodyHeight()-6;if n<1{n=1};return n}
 var ErrUpdated=errors.New("update completed; reopen menu")
-func Run(dir,runtime,version string)error{m:=Model{Dir:dir,Runtime:runtime,Version:version};m.reload();out,e:=tea.NewProgram(m,tea.WithAltScreen()).Run();if e!=nil{return e};if result,ok:=out.(Model);ok{if result.Updated{return ErrUpdated};if result.PrintLink!=""{fmt.Println(result.PrintLink)}};return nil}
+func Run(dir,runtime,version string,editPorts PortEditor)error{m:=Model{Dir:dir,Runtime:runtime,Version:version,PortEditor:editPorts};m.reload();out,e:=tea.NewProgram(m,tea.WithAltScreen()).Run();if e!=nil{return e};if result,ok:=out.(Model);ok{if result.Updated{return ErrUpdated};if result.PrintLink!=""{fmt.Println(result.PrintLink)}};return nil}

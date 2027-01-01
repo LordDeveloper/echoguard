@@ -144,24 +144,35 @@ func tunnel(args []string)error{
  default:return errors.New("unknown tunnel command")
  }
 }
-func ports(args []string)error{
- if len(args)==0{return errors.New("port add|edit|remove|list|clear")}
- cmd:=args[0];args=args[1:]
- if cmd=="menu"{n:=ask("Tunnel name","");action:=ask("Action (list/add/edit/remove/clear)","list");if action=="list"||action=="clear"{if action=="clear"&&!confirm("Clear all port mappings for "+n+"?"){return nil};return ports([]string{action,n})};m:=ask("Mapping expression","");if action=="edit"{return ports([]string{action,n,m,ask("Replacement mapping","")})};return ports([]string{action,n,m})}
- if len(args)<1{return errors.New("tunnel name required")};name:=args[0];args=args[1:]
- if cmd=="list"{c,e:=read(name);if e!=nil{return e};for _,m:=range c.Ports{fmt.Println(m)};return nil}
- return lockEdit(func()error{
+// Port mappings are edited only through the tunnel's terminal UI. The
+// callback runs in-process, under the same lock as other configuration edits.
+func editPorts(name,action string,mappings ...string)(string,error){
+ changed:=false
+ err:=lockEdit(func()error{
   c,e:=read(name);if e!=nil{return e}
-  switch cmd{
-  case "add":if len(args)==0{return errors.New("mapping required")};c.Ports=append(c.Ports,args...)
+  switch action{
+  case "add":
+   if len(mappings)!=1{return errors.New("provide one mapping expression")}
+   c.Ports=append(c.Ports,mappings[0])
   case "edit","remove":
-   if (cmd=="edit"&&len(args)!=2)||(cmd=="remove"&&len(args)!=1){return errors.New("provide exact old mapping and replacement for edit")}
-   found:=false;for n,m:=range c.Ports{if m==args[0]{found=true;if cmd=="edit"{c.Ports[n]=args[1]}else{c.Ports=append(c.Ports[:n],c.Ports[n+1:]...)};break}};if !found{return errors.New("exact mapping not found")}
-  case "clear":if len(args)!=0{return errors.New("unexpected argument")};c.Ports=nil
-  default:return errors.New("unknown port command")
+   if (action=="edit"&&len(mappings)!=2)||(action=="remove"&&len(mappings)!=1){return errors.New("invalid mapping edit")}
+   found:=false
+   for n,m:=range c.Ports{if m==mappings[0]{
+    found=true
+    if action=="edit"{if m==mappings[1]{return nil};c.Ports[n]=mappings[1]}else{c.Ports=append(c.Ports[:n],c.Ports[n+1:]...)}
+    break
+   }}
+   if !found{return errors.New("Mapping no longer exists; reopen the port mapping menu.")}
+  case "clear":
+   if len(mappings)!=0{return errors.New("unexpected mapping argument")}
+   if len(c.Ports)==0{return nil};c.Ports=nil
+  default:return errors.New("unknown mapping action")
   }
-  return config.Write(dir,c,false)
+  if e=config.Write(dir,c,false);e!=nil{return e};changed=true;return nil
  })
+ if err!=nil{return "",err}
+ if !changed{return "No changes made.",nil}
+ return "Mappings saved. The daemon will reapply this tunnel.",nil
 }
 func show(asJSON bool)error{
  s,e:=engine.ReadStatus(runtimeDir);if e!=nil{return fmt.Errorf("daemon status unavailable: %w",e)}
@@ -285,7 +296,7 @@ func setExitNoninteractive(name,value string)error{
  return lockEdit(func()error{c,e:=read(name);if e!=nil{return e};c.Exit=value=="yes";return config.Write(dir,c,false)})
 }
 func run(a []string)error{
- if len(a)==0{return reopenMenu(tui.Run(dir,runtimeDir,version))}
+ if len(a)==0{return reopenMenu(tui.Run(dir,runtimeDir,version,editPorts))}
  switch a[0]{
  case "__create":return add(a[1:])
  case "__defaults":if e:=root();e!=nil{return e};d,e:=wizardDefaults();if e!=nil{return e};return json.NewEncoder(os.Stdout).Encode(d)
@@ -300,11 +311,10 @@ func run(a []string)error{
  case "daemon":if e:=root();e!=nil{return e};ctx,cancel:=signal.NotifyContext(context.Background(),syscall.SIGTERM,syscall.SIGINT);defer cancel();return (&engine.Daemon{Dir:dir,Runtime:runtimeDir,Runner:engine.Exec{}}).Run(ctx)
  case "tunnel":return tunnel(a[1:])
  case "join":return join(a[1:])
- case "port":return ports(a[1:])
  case "status","stats":return show(len(a)>1&&a[1]=="--json")
  case "doctor":return doctor()
  case "service":return service(a[1:])
- case "help","--help","-h":fmt.Println("echoguard [tunnel|join|port|status|stats|doctor|service|update|version]");return nil
+ case "help","--help","-h":fmt.Println("echoguard [tunnel|join|status|stats|doctor|service|update|version]");return nil
  default:return errors.New("unknown command; use echoguard help")
  }
 }

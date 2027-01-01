@@ -101,8 +101,7 @@ Run `echoguard` as root to open the full-screen menu.
 | Main menu | Purpose |
 | :--- | :--- |
 | Create tunnel / Join tunnel | Configure a new pair or accept an invitation |
-| Tunnel management | Status, Setup Link, endpoint repair, lifecycle and configuration |
-| Port mapping | List, add, edit, remove or clear forwarding rules |
+| Tunnel management | Status, Setup Link, port mapping, endpoint repair, lifecycle and configuration |
 | Live statistics | View runtime states and RX/TX counters |
 | Diagnostics | Inspect dependencies, daemon and transport state |
 | Configuration / service | Manage the EchoGuard systemd service |
@@ -124,7 +123,7 @@ Internal actions remain inside the TUI; an external editor such as Nano requires
 | 4. Select a subnet, UID, UDP port and profile. | 4. Watch the validation and join progress. |
 | 5. Confirm and copy the Setup Link. | 5. Check tunnel status and handshake. |
 
-The wizard suggests a fresh random name, /30 subnet, UID and UDP port when possible. Accept a suggested default with Enter, or supply your own. The chosen name is also the Linux tunnel interface and YAML filename.
+The wizard suggests a fresh random name, /30 subnet, UID and UDP port when possible. Accept a suggested default with Enter, or supply your own. The chosen name is also the Linux tunnel interface and YAML filename. The examples below use the tunnel name `eg`.
 
 For example, the subnet `10.250.98.0/30` produces:
 
@@ -138,7 +137,7 @@ For example, the subnet `10.250.98.0/30` produces:
 Retrieve or refresh the link on A from **Tunnel management → select tunnel → SetUp Link**, or use:
 
 ```bash
-echoguard tunnel join-link blu
+echoguard tunnel join-link eg
 ```
 
 Compact invitations use a versioned binary format; older JSON invitations and the legacy `echoguard://join/…` prefix are still accepted by compatible versions. Update both peers before using a new format. The invitation expires after 24 hours and contains B's private key and PSK.
@@ -171,7 +170,7 @@ Each tunnel has its own YAML configuration:
 
 ```text
 /etc/echoguard/
-├── blu.yaml
+├── eg.yaml
 ├── state/
 └── backups/
 ```
@@ -181,7 +180,7 @@ The daemon monitors file changes, including touch and atomic replacement. A vali
 New files use two-space indentation and blank lines between sections. To reformat an existing file:
 
 ```bash
-echoguard tunnel format blu
+echoguard tunnel format eg
 ```
 
 This rewrites the validated configuration and does not preserve custom YAML comments. Upgrades do not mass-rewrite tunnel files.
@@ -191,9 +190,9 @@ This rewrites the validated configuration and does not preserve custom YAML comm
 Open **Tunnel management → TCP MSS** to select Auto, Disabled or a custom value. Auto clamps IPv4 TCP advertised MSS to the inner MTU minus 40; a manual value must be between 48 and MTU minus 40. Rules only match SYN/SYN-ACK packets with a higher existing MSS on the named tunnel interface (including local and forwarded traffic). They use a dedicated nftables table, removed on tunnel stop or rollback; other firewall tables are untouched.
 
 ```bash
-echoguard tunnel mss blu auto
-echoguard tunnel mss blu 1200
-echoguard tunnel mss blu off
+echoguard tunnel mss eg auto
+echoguard tunnel mss eg 1200
+echoguard tunnel mss eg off
 ```
 
 The optional YAML field is `mss: auto` (or `mss: off`, or a numeric value). Changes reapply the named tunnel. New Setup Links carry the creating peer's MSS setting; update both peers before using them. For an already joined tunnel, change MSS locally on each peer as needed.
@@ -208,7 +207,7 @@ Optional `allowed_ips` can narrow the peer's authorized traffic; the inner peer 
 
 ## Port mapping
 
-Mappings can be configured from the terminal UI, CLI, or tunnel YAML file.
+Open **Tunnel management → eg → Port mapping** to manage the selected tunnel’s forwarding rules. Mappings can be configured from the terminal UI or directly in its YAML file; there is no separate port-mapping CLI command.
 
 ```yaml
 ports:
@@ -239,14 +238,19 @@ TCP is the default protocol. `pp2://` explicitly selects PROXY v2. The destinati
 
 The L2TP shortcut only expands the three UDP ports. Full L2TP/IPsec, NAT-T and raw ESP forwarding are not qualified.
 
-### Edit mappings from the CLI
+### Manage mappings from the terminal UI
 
-```bash
-echoguard port add blu "udp://27015=27016"
-echoguard port edit blu "udp://27015=27016" "udp://27015"
-echoguard port remove blu "udp://27015"
-echoguard port list blu
-```
+Select **Tunnel management → eg → Port mapping**:
+
+| Action | Purpose |
+| :--- | :--- |
+| List mappings | Show saved expressions in a table |
+| Add mapping | Enter a new expression, such as `udp://27015=27016` |
+| Edit mapping | Select an existing expression and enter its replacement |
+| Remove mapping | Select an expression and confirm its removal |
+| Clear all mappings | Confirm removal of all mappings for this tunnel |
+
+Changes are validated and saved to `/etc/echoguard/eg.yaml`. The daemon reapplies only the selected tunnel.
 
 ## Diagnostics and management
 
@@ -263,11 +267,11 @@ The **Diagnose** screen provides separate tables for configuration, endpoint pre
 
 ```bash
 echoguard tunnel list
-echoguard tunnel status blu
-echoguard tunnel diagnose blu
-echoguard tunnel restart blu
-echoguard tunnel repair-interface blu   # B only
-echoguard tunnel endpoint blu 198.51.100.9
+echoguard tunnel status eg
+echoguard tunnel diagnose eg
+echoguard tunnel restart eg
+echoguard tunnel repair-interface eg   # B only
+echoguard tunnel endpoint eg 198.51.100.9
 echoguard status --json
 echoguard doctor
 ```
