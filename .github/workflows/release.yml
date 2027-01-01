@@ -44,7 +44,7 @@ jobs:
     steps:
       - run: |
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates curl clang llvm cmake libelf-dev libsodium-dev zlib1g-dev bison flex pkg-config gcc make libc6-dev
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates curl clang llvm cmake libelf-dev libsodium-dev libssl-dev libcap-dev zlib1g-dev bison flex pkg-config gcc make libc6-dev
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
