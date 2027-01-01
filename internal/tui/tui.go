@@ -31,6 +31,7 @@ var actions=[]item{
  {"Status",nil},
  {"SetUp Link",[]string{"__setup-link"}},
  {"Edit configuration",[]string{"tunnel","edit"}},
+ {"Change B endpoint",[]string{"tunnel","endpoint"}},
  {"Repair B interface",[]string{"tunnel","repair-interface"}},
  {"Start",[]string{"tunnel","start"}},
  {"Stop",[]string{"tunnel","stop"}},
@@ -42,7 +43,7 @@ var actions=[]item{
 }
 type tick time.Time
 type returned struct{err error; update bool; deleted,kind,output string}
-type Model struct{Cursor,Page,TunnelCursor,ActionCursor,Width,Height,StatusOffset,StatusBack int;Dir,Runtime,Version,Name string;States []engine.State;Err string; ConfirmTitle string; ConfirmArgs []string; ConfirmYes,Updated bool; PendingDeletes map[string]bool; Form *wizard; FormKind string; Link *linkView; Busy bool; OutputTitle,Output,SecretLink string; OutputOffset int; PortArgs []string}
+type Model struct{Cursor,Page,TunnelCursor,ActionCursor,Width,Height,StatusOffset,StatusBack int;Dir,Runtime,Version,Name string;States []engine.State;Err string; ConfirmTitle string; ConfirmArgs []string; ConfirmYes,Updated bool; PendingDeletes map[string]bool; Form *wizard; FormKind string; Link *linkView; Busy bool; OutputTitle,Output,SecretLink string; OutputOffset int; Diagnostics []DiagnosticSection; PortArgs []string}
 func refresh()tea.Cmd{return tea.Tick(time.Second,func(t time.Time)tea.Msg{return tick(t)})}
 func (m Model) Init()tea.Cmd{return refresh()}
 func (m *Model) reload(){
@@ -80,6 +81,7 @@ func runCommand(args []string)tea.Cmd{
 func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
  switch v:=msg.(type){
  case tea.WindowSizeMsg:m.Width=v.Width;m.Height=v.Height;if m.Form!=nil{m.Form.width=v.Width;m.Form.height=v.Height};if m.Link!=nil{m.Link.width=v.Width;m.Link.height=v.Height};return m,nil
+ case clipboardResult:if m.Link!=nil{next,cmd:=m.Link.Update(v);link:=next.(linkView);m.Link=&link;return m,cmd};return m,nil
  case tick:m.reload();return m,refresh()
  case returned:
   if v.update&&v.err==nil{m.Busy=false;m.Updated=true;return m,tea.Quit}
@@ -103,10 +105,10 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
   }
   if m.Link!=nil{
    if key=="esc"||key=="enter"||key=="q"{m.Link=nil;return m,nil}
-   next,_:=m.Link.Update(v);link:=next.(linkView);m.Link=&link;return m,nil
+   next,cmd:=m.Link.Update(v);link:=next.(linkView);m.Link=&link;return m,cmd
   }
   if m.OutputTitle!=""{
-   switch key{case "esc","enter","q","0":m.OutputTitle="";m.Output="";m.OutputOffset=0;m.Err="";case "up","k":m.OutputOffset--;case "down","j":m.OutputOffset++;case "pgup":m.OutputOffset-=m.statusLimit();case "pgdown":m.OutputOffset+=m.statusLimit()}
+   switch key{case "esc","enter","q","0":m.OutputTitle="";m.Output="";m.Diagnostics=nil;m.OutputOffset=0;m.Err="";case "up","k":m.OutputOffset--;case "down","j":m.OutputOffset++;case "pgup":m.OutputOffset-=m.statusLimit();case "pgdown":m.OutputOffset+=m.statusLimit()}
    max:=len(m.outputLines())-m.statusLimit();if m.OutputOffset>max{m.OutputOffset=max};if m.OutputOffset<0{m.OutputOffset=0};return m,nil
   }
   if m.ConfirmTitle!=""{

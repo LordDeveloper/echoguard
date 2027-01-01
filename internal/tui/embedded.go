@@ -65,7 +65,14 @@ func (m Model) activate(args []string)(Model,tea.Cmd){
   if len(args)>=3{
    switch args[1]{
    case "edit":return m,runCommand(args) // external editor needs an actual terminal
-   case "diagnose","repair-interface":return m.launch(args,"","output")
+   case "diagnose":return m.launch([]string{"__diagnose-json",args[2]},"","diagnostics")
+   case "repair-interface":return m.launch(args,"","output")
+   case "endpoint":
+    if len(args)==4{return m.launch(args,"","output")}
+    c,e:=config.Read(filepath.Join(m.Dir,args[2]+".yaml"));if e!=nil{m.Err=e.Error();return m,nil}
+    f:=field{title:"Server B public IPv4 (must match both peers)",hint:c.Network.RemoteIP,validate:validIP}
+    if c.Role=="server"{f.hint=c.Network.LocalIP;for _,dev:=range interfaceChoices(){for _,ip:=range ipChoices(dev.value){f.choices=append(f.choices,choice{ip.value,ip.value+"  ("+dev.value+")"})}};if len(f.choices)==0{m.Err="No active local IPv4 addresses";return m,nil}}
+    return m.openForm("endpoint",wizard{title:"Change B endpoint — "+args[2],fields:[]field{f}})
    case "exit":
     c,e:=config.Read(filepath.Join(m.Dir,args[2]+".yaml"));if e!=nil{m.Err=e.Error();return m,nil}
     hint:="no";if c.Exit{hint="yes"}
@@ -89,6 +96,8 @@ func (m Model) finishForm(w wizard)(Model,tea.Cmd){
   if c.Exit{return m.openForm("join-exit",wizard{title:"Join tunnel",fields:[]field{{title:"Allow Internet exit (SNAT + IPv4 forwarding)?",hint:"yes",choices:[]choice{{"no","Disabled"},{"yes","Enabled"}}}}})}
   return m.sendJoin(false)
  case "join-exit":return m.sendJoin(v[0]=="yes")
+ case "endpoint":
+  m.ConfirmTitle="Change B endpoint to "+v[0]+"? Both peers must use this same B address; keys and subnet are preserved.";m.ConfirmArgs=[]string{"tunnel","endpoint",m.Name,v[0]};m.ConfirmYes=false;return m,nil
  case "exit":return m.launch([]string{"__set-exit",m.Name,v[0]},"","")
  case "service":
   if v[0]=="stop"||v[0]=="restart"{m.ConfirmTitle="Confirm service "+v[0]+"?";m.ConfirmArgs=[]string{"service",v[0]};m.ConfirmYes=false;return m,nil}
@@ -111,10 +120,10 @@ func (m Model) sendJoin(exit bool)(Model,tea.Cmd){
  return m.launch([]string{"__join-confirmed"},string(b),"output")
 }
 func (m Model) processReturned(v returned)(Model,tea.Cmd){
- m.Busy=false
+ m.Busy=false;m.Diagnostics=nil
  if v.err!=nil{
   msg:=strings.TrimSpace(v.output);if msg==""{msg=v.err.Error()}
-  m.OutputTitle="Command failed";m.Output=msg;m.OutputOffset=0
+  m.OutputTitle="Command failed";m.Output="";m.Diagnostics=[]DiagnosticSection{{Title:"Error",Rows:[]DiagnosticRow{{Label:"Details",Value:msg,Color:"203"}}}};m.OutputOffset=0
   return m,nil
  }
  switch v.kind{
@@ -129,13 +138,18 @@ func (m Model) processReturned(v returned)(Model,tea.Cmd){
   link:=strings.SplitN(strings.TrimSpace(v.output),"\n",2)[0]
   if !strings.HasPrefix(link,"echoguard://"){m.Err="Setup link unavailable";return m,nil}
   m.Link=&linkView{name:m.Name,link:link,width:m.Width,height:m.Height}
+ case "diagnostics":
+  if e:=json.Unmarshal([]byte(v.output),&m.Diagnostics);e!=nil{m.OutputTitle="Diagnostics";m.Output="Could not decode diagnostics.";m.OutputOffset=0;return m,nil}
+  m.OutputTitle="Diagnostics — "+m.Name;m.OutputOffset=0;m.Output=""
  case "output":
   m.OutputTitle="Result";m.Output=v.output;if strings.TrimSpace(m.Output)==""{m.Output="Operation completed."};m.OutputOffset=0
  }
  return m,nil
 }
 func (m Model) outputLines()[]string{
- return wrapStatus(strings.Split(strings.TrimSpace(m.Output),"\n"),contentWidth(m.Width))
+ w:=contentWidth(m.Width)
+ if len(m.Diagnostics)>0{return DiagnosticLines(m.Diagnostics,w)}
+ return wrapStatus(strings.Split(strings.TrimSpace(m.Output),"\n"),w)
 }
 func (m Model) outputView()string{
  var b strings.Builder;w:=contentWidth(m.Width);compactHeader(&b,w,m.OutputTitle)

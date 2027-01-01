@@ -26,3 +26,15 @@ func TestSetupLinkUsesEmbeddedView(t *testing.T){
 func TestColoredDiagnosticText(t *testing.T){
  if got:=cleanText("\x1b[1m\x1b[31mError\x1b[0m [1mold[0m");got!="Error old"{t.Fatal(got)}
 }
+func TestLinkSingleLineAndCopy(t *testing.T){
+ link:="echoguard://"+strings.Repeat("a",170)
+ m:=Model{Width:80,Height:30,Link:&linkView{name:"blu",link:link,width:80,height:30}}
+ if strings.Count(m.View(),"echoguard://")!=1||strings.Contains(m.View(),strings.Repeat("a",100)){t.Fatal("link must occupy one viewport line")}
+ next,cmd:=m.Update(tea.KeyMsg{Type:tea.KeyRunes,Runes:[]rune("c")});if cmd==nil||next.(Model).Link.link!=link{t.Fatal("missing full-link copy command")}
+ next,_=m.Update(tea.KeyMsg{Type:tea.KeyEnd});if next.(Model).Link.offset!=len(link)-78{t.Fatal("end must scroll to last characters")}
+}
+func TestDiagnosticResultTable(t *testing.T){
+ m:=Model{Width:80,Height:30,Name:"blu"}
+ next,_:=m.processReturned(returned{kind:"diagnostics",output:`[{"Title":"WireGuard","Rows":[{"Label":"Status","Value":"Unavailable","Color":"203"}]}]`})
+ if !strings.Contains(next.View(),"│")||!strings.Contains(next.View(),"Unavailable"){t.Fatal("missing diagnostic table")}
+}

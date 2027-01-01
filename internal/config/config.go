@@ -145,7 +145,7 @@ func Pair(a Config) (Config,Config,error) {
 type invitation struct { Version int `json:"version"`; Expires int64 `json:"expires"`; Config Config `json:"config"` }
 func JoinLink(c Config) (string,error) {
  if c.Role!="server"{return "",errors.New("invalid join role")}
- b,e:=json.Marshal(invitation{1,time.Now().Add(24*time.Hour).Unix(),c});return "echoguard://"+base64.RawURLEncoding.EncodeToString(b),e
+ b,e:=encodeInviteV2(c,time.Now().Add(24*time.Hour).Unix());if e!=nil{return "",e};return "echoguard://"+base64.RawURLEncoding.EncodeToString(b),nil
 }
 func DecodeJoin(s string)(Config,error){return decodeJoin(s,true)}
 // Only use this for refreshing a root-owned local invitation, never for incoming joins.
@@ -176,7 +176,7 @@ func decodeJoin(s string,checkExpiry bool)(Config,error){
  payload:=strings.TrimPrefix(s,"echoguard://")
  payload=strings.TrimPrefix(payload,"join/") // legacy links
  b,e:=base64.RawURLEncoding.DecodeString(payload);if e!=nil{return i.Config,e}
- d:=json.NewDecoder(bytes.NewReader(b));d.DisallowUnknownFields();if e=d.Decode(&i);e!=nil{return i.Config,e}
- if i.Version!=1||(checkExpiry&&i.Expires<time.Now().Unix())||i.Config.Role!="server"{return i.Config,errors.New("expired or unsupported invitation")}
+ if bytes.HasPrefix(b,[]byte(inviteMagic)){i,e=decodeInviteV2(b);if e!=nil{return i.Config,e}}else{d:=json.NewDecoder(bytes.NewReader(b));d.DisallowUnknownFields();if e=d.Decode(&i);e!=nil{return i.Config,e};if i.Version!=1{return i.Config,errors.New("unsupported legacy invitation")}}
+ if (i.Version!=1&&i.Version!=2)||(checkExpiry&&i.Expires<time.Now().Unix())||i.Config.Role!="server"{return i.Config,errors.New("expired or unsupported invitation")}
  return i.Config,Validate(i.Config)
 }

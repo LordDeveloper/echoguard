@@ -1,6 +1,8 @@
 package tui
 
 import (
+ "encoding/base64"
+ "os"
  "errors"
  "fmt"
  "net"
@@ -171,15 +173,34 @@ func PromptLink()(string,error){
 func ConfirmExit()(bool,error){
  v,e:=runWizard(wizard{title:"Join tunnel",fields:[]field{{title:"Allow Internet exit (SNAT + IPv4 forwarding)?",hint:"yes",choices:[]choice{{"yes","Enabled"},{"no","Disabled"}}}}});if e!=nil{return false,e};return v[0]=="yes",nil
 }
-type linkView struct{ name,link string; width,height,offset int }
+type linkView struct{ name,link,notice string; width,height,offset int }
+type clipboardResult struct{ err error }
 func (m linkView) Init()tea.Cmd{return nil}
+func (m linkView) span()int{w:=m.width-2;if m.width==0{w=76};if w<1{w=1};return w}
 func (m linkView) Update(msg tea.Msg)(tea.Model,tea.Cmd){
- switch v:=msg.(type){case tea.WindowSizeMsg:m.width=v.Width;m.height=v.Height;case tea.KeyMsg:switch v.String(){case "esc","enter","q","ctrl+c":return m,tea.Quit;case "down":w:=contentWidth(m.width);if w>0&&m.offset<(len(m.link)-1)/w{m.offset++};case "up":if m.offset>0{m.offset--}}};return m,nil
+ switch v:=msg.(type){
+ case tea.WindowSizeMsg:m.width=v.Width;m.height=v.Height
+ case clipboardResult:if v.err!=nil{m.notice="Clipboard request failed: "+v.err.Error()}else{m.notice="Full link sent to clipboard (requires terminal OSC 52 support)."}
+ case tea.KeyMsg:
+  switch v.String(){
+  case "esc","enter","q","ctrl+c":return m,tea.Quit
+  case "right","down":m.offset+=m.span()/2+1
+  case "left","up":m.offset-=m.span()/2+1
+  case "home":m.offset=0
+  case "end":m.offset=len(m.link)
+  case "c","C":
+   link:=m.link;return m,func()tea.Msg{_,e:=fmt.Fprint(os.Stdout,"\x1b]52;c;"+base64.StdEncoding.EncodeToString([]byte(link))+"\x07");return clipboardResult{e}}
+  }
+ }
+ if max:=len(m.link)-m.span();m.offset>max{m.offset=max};if m.offset<0{m.offset=0}
+ return m,nil
 }
 func (m linkView) View()string{
  var b strings.Builder;w:=contentWidth(m.width);compactHeader(&b,w,"SetUp Link — "+m.name);b.WriteString(yellow.Render("Private invitation • valid for 24 hours")+"\nPaste on server B in Join tunnel.\n\n")
- if w<1{w=1};var lines []string;for i:=0;i<len(m.link);i+=w{end:=i+w;if end>len(m.link){end=len(m.link)};lines=append(lines,m.link[i:end])}
- limit:=m.height-12;if limit<1{limit=1};start:=m.offset;if start>len(lines)-1{start=len(lines)-1};if start<0{start=0};end:=start+limit;if end>len(lines){end=len(lines)}
- b.WriteString(strings.Join(lines[start:end],"\n")+"\n\n"+grey.Render("↑/↓ Scroll   Enter / Esc Return"));return b.String()
+ span:=m.span();start:=m.offset;if max:=len(m.link)-span;start>max{start=max};if start<0{start=0};end:=start+span;if end>len(m.link){end=len(m.link)}
+ b.WriteString(m.link[start:end]+"\n\n")
+ b.WriteString(grey.Render(clipCell(fmt.Sprintf("Characters %d–%d / %d",start+1,end,len(m.link)),w))+"\n")
+ if m.notice!=""{writeLines(&b,wrapStatus([]string{m.notice},w))}
+ b.WriteString(grey.Render(clipCell("C Copy full link   ←/→ Scroll   Enter / Esc Return",w)));return b.String()
 }
 func ShowLink(name,link string)error{_,e:=tea.NewProgram(linkView{name:name,link:link},tea.WithAltScreen()).Run();return e}

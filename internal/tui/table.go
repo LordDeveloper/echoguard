@@ -57,7 +57,7 @@ func infoTable(rows []tableRow,w int)[]string{
   for _,r:=range rows{out=append(out,wrapStatus([]string{r.label+":"},w)...);for _,v:=range wrapStatus(strings.Split(r.value,"\n"),w){out=append(out,colored(v,r.color))}}
   return out
  }
- labelWidth:=17;if w<42{labelWidth=w/3}
+ labelWidth:=17;if w<42{labelWidth=w/3}else{for _,r:=range rows{n:=lipgloss.Width(cleanText(r.label));if n>labelWidth{labelWidth=n}};if labelWidth>w/2-3{labelWidth=w/2-3}}
  valueWidth:=w-labelWidth-7
  border:=func(l,m,r string)string{return grey.Render(l+strings.Repeat("─",labelWidth+2)+m+strings.Repeat("─",valueWidth+2)+r)}
  out:=[]string{border("┌","┬","┐")}

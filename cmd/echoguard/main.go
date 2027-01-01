@@ -102,7 +102,7 @@ func setupLink(name string,pause bool)error{
   b,e:=os.ReadFile(p);if e!=nil{return e};link,e=config.RefreshJoin(strings.TrimSpace(string(b)),a);if e!=nil{return e}
   return config.Atomic(p,[]byte(link+"\n"),false)
  })
- if e!=nil{return e};if pause{return tui.ShowLink(name,link)};fmt.Println(link);fmt.Println("Private invitation; valid for 24 hours. Do not share it publicly.");return nil
+ if e!=nil{return e};if pause{return tui.ShowLink(name,link)};fmt.Println(link);return nil
 }
 func join(args []string)error{
  var link string
@@ -111,10 +111,11 @@ func join(args []string)error{
 }
 func withName(args []string)(string,error){if len(args)==0{n:=ask("Tunnel name","");if n==""{return "",errors.New("name required")};return n,nil};if len(args)!=1{return "",errors.New("provide one tunnel name")};return args[0],nil}
 func tunnel(args []string)error{
- if len(args)==0{return errors.New("tunnel list|status|start|stop|restart|delete|edit|format|repair-interface|join-link|diagnose|exit")}
+ if len(args)==0{return errors.New("tunnel list|status|start|stop|restart|delete|edit|format|repair-interface|endpoint|join-link|diagnose|exit")}
  cmd:=args[0];args=args[1:]
  switch cmd{
  case "list":return show(false)
+ case "endpoint":if len(args)!=2{return errors.New("usage: echoguard tunnel endpoint NAME B_IPV4")};return setEndpoint(args[0],args[1])
  case "status","start","stop","restart","edit","format","repair-interface","delete","join-link","diagnose","exit":
   if cmd=="delete"&&len(args)==2&&args[1]=="--yes"{p,e:=namePath(args[0]);if e!=nil{return e};return lockEdit(func()error{if e=os.Remove(p);e!=nil{return e};_ = os.Remove(filepath.Join(dir,"state",args[0]+".join"));_ = os.Remove(filepath.Join(dir,"state",args[0]+".error.json"));return nil})}
   name,e:=withName(args);if e!=nil{return e};p,e:=namePath(name);if e!=nil{return e}
@@ -198,9 +199,8 @@ func updateEchoGuard(interactive bool)error{
  return nil
 }
 func diagnose(name string)error{
- c,e:=read(name);if e!=nil{return e};r:=engine.Exec{}
- for _,a:=range [][]string{{"wg","show",name},{"tuctl","status"},{"ip","-4","route","get",c.Network.RemoteIP,"from",c.Network.LocalIP},{"tc","-s","filter","show","dev",c.Network.Interface,"ingress"},{"tc","-s","filter","show","dev",c.Network.Interface,"egress"},{"ethtool","-k",c.Network.Interface}}{fmt.Println("===",strings.Join(a," "),"===");s,e:=r.Run(a[0],a[1:]...);fmt.Print(s);if e!=nil{fmt.Println(e)}}
- fmt.Printf("Capture: tcpdump -ni %s 'host %s and (icmp and icmp[1] = %d)'\n",c.Network.Interface,c.Network.RemoteIP,c.Tunnel.UID)
+ sections,e:=diagnosticSections(name);if e!=nil{return e}
+ for _,line:=range tui.DiagnosticLines(sections,100){fmt.Println(line)}
  return nil
 }
 func doctor()error{
@@ -260,6 +260,7 @@ func run(a []string)error{
  case "__defaults":if e:=root();e!=nil{return e};d,e:=wizardDefaults();if e!=nil{return e};return json.NewEncoder(os.Stdout).Encode(d)
  case "__save-create":var w tui.WizardResult;if e:=json.NewDecoder(io.LimitReader(os.Stdin,65536)).Decode(&w);e!=nil{return e};return saveWizard(w,false)
  case "__join-confirmed":return joinConfirmed()
+ case "__diagnose-json":if len(a)!=2{return errors.New("tunnel name required")};sections,e:=diagnosticSections(a[1]);if e!=nil{return e};return json.NewEncoder(os.Stdout).Encode(sections)
  case "__set-exit":if len(a)!=3{return errors.New("invalid exit command")};return setExitNoninteractive(a[1],a[2])
  case "__update":return updateEchoGuard(false)
  case "update":return reopenMenu(updateEchoGuard(true))

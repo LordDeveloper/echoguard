@@ -36,7 +36,8 @@ func ResolveJoinInterface(c config.Config,r Runner)(config.Config,error){
  sort.Strings(available)
  if len(available)==0{available=[]string{"none"}}
  if len(candidates)==0{
-  return c,fmt.Errorf("invited local IPv4 %s is not assigned to an active interface on server B (invitation hint: %s). Local IPv4s: %s. Verify server B's public endpoint on A and refresh its Setup Link; do not substitute another source IP automatically",c.Network.LocalIP,c.Network.Interface,strings.Join(available,", "))
+  if c.Role=="client"{return c,fmt.Errorf("configured local IPv4 %s is not assigned to an active interface on server A. Local IPv4s: %s",c.Network.LocalIP,strings.Join(available,", "))}
+  return c,fmt.Errorf("invited local IPv4 %s is not assigned to an active interface on server B (invitation hint: %s). Local IPv4s: %s. On A choose Change B endpoint, then refresh SetUp Link. On B use the same endpoint for an existing tunnel; otherwise join the refreshed link.",c.Network.LocalIP,c.Network.Interface,strings.Join(available,", "))
  }
  rs,e:=routes(r,"get",c.Network.RemoteIP,"from",c.Network.LocalIP)
  if e!=nil{return c,fmt.Errorf("no usable route from invited IPv4 %s to peer %s: %w",c.Network.LocalIP,c.Network.RemoteIP,e)}

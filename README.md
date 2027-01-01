@@ -28,7 +28,7 @@ The optional kernel-specific checksum module is not prebuilt for all kernels. Ec
 
 ## Create and join
 
-Run `echoguard` as root. On A select **Create tunnel**. The wizard suggests a fresh random name, /30, UID and UDP port; pressing Enter accepts each suggestion. Enter just the tunnel subnet (for example 10.250.98.0/30); A receives .1/30 and B receives .2/30 automatically. The full-screen wizard uses arrow-key selection for the local physical interface, assigned source IPv4, optimization profile and Internet exit. Server B endpoint and physical interface are supplied by the operator. On B open EchoGuard and select **Join tunnel**, then paste the private invitation (new format: `echoguard://<payload>`; legacy `echoguard://join/<payload>` links remain accepted). The selected tunnel name is also its Linux interface name and YAML filename. On B, the Join operation detects the actual active physical interface that owns the invited public IPv4 and verifies the source route to A before saving. The interface from the link is a hint only. The public endpoint is not silently changed: if the invited IPv4 is absent, update the endpoint on A and the matching local IPv4 on B. Existing B configs with just an incorrect interface can be corrected via **Repair B interface** or `echoguard tunnel repair-interface NAME`; only the interface is changed and the watcher reapplies that tunnel.
+Run `echoguard` as root. On A select **Create tunnel**. The wizard suggests a fresh random name, /30, UID and UDP port; pressing Enter accepts each suggestion. Enter just the tunnel subnet (for example 10.250.98.0/30); A receives .1/30 and B receives .2/30 automatically. The full-screen wizard uses arrow-key selection for the local physical interface, assigned source IPv4, optimization profile and Internet exit. Server B endpoint and physical interface are supplied by the operator. On B open EchoGuard and select **Join tunnel**, then paste the private invitation (new format: `echoguard://<payload>`; legacy `echoguard://join/<payload>` links remain accepted). The selected tunnel name is also its Linux interface name and YAML filename. On B, the Join operation detects the actual active physical interface that owns the invited public IPv4 and verifies the source route to A before saving. The interface from the link is a hint only. The public endpoint is not silently changed: if the invited IPv4 is absent, select **Change B endpoint** on A and select the identical B address on B for an existing tunnel (or join the newly refreshed Setup Link for a new tunnel). Existing keys and subnet are preserved. The compact offline invitation uses a versioned binary format; old JSON invitations still work. Update both peers before using new links. Press C in SetUp Link to copy the entire link using terminal OSC 52 (if accepted by the terminal), or scroll horizontally. The CLI join-link command prints one complete line. Existing B configs with just an incorrect interface can be corrected via **Repair B interface** or `echoguard tunnel repair-interface NAME`; only the interface is changed and the watcher reapplies that tunnel.
 
 To get or refresh an invitation: **Tunnel management → select tunnel → SetUp Link** on A. The private link contains B's private key/PSK and is valid for 24 hours. Do not share it publicly. Offline expiry is not a distributed one-time-use guarantee.
 
@@ -72,6 +72,9 @@ echoguard port remove blu "udp://27015"
 echoguard port list blu
 echoguard tunnel restart blu
 echoguard tunnel diagnose blu
+# Explicitly update B endpoint on A and, if already configured, on B:
+echoguard tunnel endpoint blu 198.51.100.9
+echoguard tunnel join-link blu # A only
 echoguard status --json
 echoguard
 ```
