@@ -4,6 +4,7 @@ import(
  "bytes"
  "context"
  "encoding/json"
+ "encoding/hex"
  "fmt"
  "net/netip"
  "os"
@@ -126,14 +127,28 @@ func (i *Instance) setupRoute(r route)error {
 func (i *Instance) configureWG()error{
  c:=i.C;mark:=fmt.Sprintf("0x%x",0xec000000|c.Tunnel.Port)
  var text bytes.Buffer
- fmt.Fprintf(&text,"[Interface]\nPrivateKey = %s\nListenPort = %d\nFwMark = %s\n[Peer]\nPublicKey = %s\nAllowedIPs = %s/32",c.Security.PrivateKey,c.Tunnel.Port,mark,c.Security.PeerPublicKey,config.Inner(c.Tunnel.RemoteAddr))
- for _,r:=range c.Routes{fmt.Fprintf(&text,", %s",r)}
+ fmt.Fprintf(&text,"[Interface]\nPrivateKey = %s\nListenPort = %d\nFwMark = %s\n[Peer]\nPublicKey = %s\nAllowedIPs = %s",c.Security.PrivateKey,c.Tunnel.Port,mark,c.Security.PeerPublicKey,strings.Join(config.PeerAllowedIPs(c),", "))
  text.WriteString("\n");if c.Security.PSK!=""{fmt.Fprintf(&text,"PresharedKey = %s\n",c.Security.PSK)}
  if c.Role=="client"{fmt.Fprintf(&text,"Endpoint = %s:%d\nPersistentKeepalive = %d\n",c.Network.RemoteIP,c.Tunnel.Port,c.Tunnel.Keepalive)}
  f,e:=os.CreateTemp("","echoguard-wg-");if e!=nil{return e};defer os.Remove(f.Name())
  if _,e=f.Write(text.Bytes());e!=nil{f.Close();return e};if e=f.Close();e!=nil{return e}
  // Never include config contents or keys in command arguments.
  if e=i.run("wg","setconf",c.Name,f.Name());e!=nil{return fmt.Errorf("wg setconf failed (configuration redacted)")}
+ return nil
+}
+// setupExit installs a dedicated IPv4 SNAT table. It cannot override a separate
+// firewall's forward-drop policy. It never flushes another table.
+func (i *Instance) setupExit()error{
+ c:=i.C
+ table:="eg_"+hex.EncodeToString([]byte(c.Name))
+ if _,e:=i.R.Run("nft","list","table","ip",table);e==nil{return fmt.Errorf("exit table %s already exists",table)}
+ if e:=i.owned("nft",[]string{"add","table","ip",table},[]string{"delete","table","ip",table});e!=nil{return e}
+ if e:=i.run("nft","add","chain","ip",table,"postrouting","{ type nat hook postrouting priority srcnat; policy accept; }");e!=nil{return e}
+ if e:=i.run("nft","add","rule","ip",table,"postrouting","iifname",strconv.Quote(c.Name),"oifname",strconv.Quote(c.Network.Interface),"counter","snat","to",c.Network.LocalIP);e!=nil{return e}
+ // IPv4 forwarding is a shared host setting. Only an explicit Exit opt-in
+ // enables it; never automatically disable it, as other services may need it.
+ v,e:=i.R.Run("sysctl","-n","net.ipv4.ip_forward");if e!=nil{return e}
+ if strings.TrimSpace(v)!="1"{return i.run("sysctl","-w","net.ipv4.ip_forward=1")}
  return nil
 }
 func Start(c config.Config,r Runner)(inst *Instance,err error) {
@@ -152,6 +167,7 @@ func Start(c config.Config,r Runner)(inst *Instance,err error) {
  for _,s:=range c.Routes{if err=i.owned("ip",[]string{"-4","route","add",s,"dev",c.Name},[]string{"-4","route","del",s,"dev",c.Name});err!=nil{return nil,err}}
  ms,_:=config.ParsePorts(c.Ports,c.Network.LocalIP)
  i.ports,err=forward.Start(ms,config.Inner(c.Tunnel.LocalAddr),config.Inner(c.Tunnel.RemoteAddr));if err!=nil{return nil,err}
+ if c.Exit{if err=i.setupExit();err!=nil{return nil,err}}
  return i,nil
 }
 type State struct{ Name string `json:"name"`; Status string `json:"status"`; Role string `json:"role"`; Local string `json:"local"`; Remote string `json:"remote"`; Outer string `json:"outer"`; Port int `json:"port"`; UID int `json:"uid"`; MTU int `json:"mtu"`; Mappings int `json:"mappings"`; LastHandshake int64 `json:"last_handshake"`; RX uint64 `json:"rx"`; TX uint64 `json:"tx"`; Error string `json:"error,omitempty"` }

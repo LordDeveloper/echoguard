@@ -49,6 +49,8 @@ type Config struct {
  Security Security `yaml:"security" json:"security"`
  Profile string `yaml:"profile" json:"profile"`
  Routes []string `yaml:"routes" json:"routes"`
+ AllowedIPs []string `yaml:"allowed_ips,omitempty" json:"allowed_ips,omitempty"`
+ Exit bool `yaml:"exit,omitempty" json:"exit,omitempty"`
  Ports []string `yaml:"ports" json:"ports"`
 }
 type Profile struct { MTU, Keepalive int }
@@ -105,6 +107,7 @@ func Validate(c Config) error {
  if !keyOK(c.Security.PrivateKey)||!keyOK(c.Security.PeerPublicKey)||(c.Security.PSK!=""&&!keyOK(c.Security.PSK)){return errors.New("invalid WireGuard key")}
  if _,ok:=Profiles[c.Profile];!ok{return errors.New("unknown profile")}
  for _,s:=range c.Routes {p,e:=netip.ParsePrefix(s);if e!=nil||!p.Addr().Is4()||p.Bits()==0||p.Contains(netip.MustParseAddr(c.Network.RemoteIP))||p.Contains(netip.MustParseAddr(c.Network.LocalIP)){return fmt.Errorf("unsafe route %q",s)}}
+ for _,s:=range c.AllowedIPs {p,e:=netip.ParsePrefix(s);if e!=nil||!p.Addr().Is4(){return fmt.Errorf("invalid allowed_ips prefix %q",s)}}
  ms,e:=ParsePorts(c.Ports,c.Network.LocalIP);if e!=nil{return e}
  for _,m:=range ms {if m.Proto=="udp"&&m.From==c.Tunnel.Port{return errors.New("mapping conflicts with WireGuard port")}}
  return nil
@@ -130,7 +133,7 @@ func Pair(a Config) (Config,Config,error) {
  a.Role="client";b:=a;b.Role="server"
  b.Network.LocalIP,b.Network.RemoteIP=a.Network.RemoteIP,a.Network.LocalIP
  b.Tunnel.LocalAddr,b.Tunnel.RemoteAddr=a.Tunnel.RemoteAddr,a.Tunnel.LocalAddr
- b.Ports=nil;b.Routes=nil
+ b.Ports=nil;b.Routes=nil;b.Exit=false
  ka,e:=ecdh.X25519().GenerateKey(rand.Reader);if e!=nil{return a,b,e}
  kb,e:=ecdh.X25519().GenerateKey(rand.Reader);if e!=nil{return a,b,e}
  p:=make([]byte,32);if _,e=rand.Read(p);e!=nil{return a,b,e}
@@ -144,11 +147,33 @@ func JoinLink(c Config) (string,error) {
  if c.Role!="server"{return "",errors.New("invalid join role")}
  b,e:=json.Marshal(invitation{1,time.Now().Add(24*time.Hour).Unix(),c});return "echoguard://join/"+base64.RawURLEncoding.EncodeToString(b),e
 }
-func DecodeJoin(s string)(Config,error){
+func DecodeJoin(s string)(Config,error){return decodeJoin(s,true)}
+// Only use this for refreshing a root-owned local invitation, never for incoming joins.
+func RefreshJoin(s string,a Config)(string,error){
+ b,e:=decodeJoin(s,false);if e!=nil{return "",e}
+ if a.Role!="client"||b.Name!=a.Name{return "",errors.New("invitation does not belong to this client")}
+ raw,e:=base64.StdEncoding.DecodeString(b.Security.PrivateKey);if e!=nil{return "",e}
+ k,e:=ecdh.X25519().NewPrivateKey(raw);if e!=nil{return "",e}
+ if base64.StdEncoding.EncodeToString(k.PublicKey().Bytes())!=a.Security.PeerPublicKey{return "",errors.New("remote key changed; cannot refresh old invitation")}
+ raw,e=base64.StdEncoding.DecodeString(a.Security.PrivateKey);if e!=nil{return "",e}
+ k,e=ecdh.X25519().NewPrivateKey(raw);if e!=nil{return "",e}
+ b.Security.PeerPublicKey=base64.StdEncoding.EncodeToString(k.PublicKey().Bytes());b.Security.PSK=a.Security.PSK
+ b.Network.LocalIP,b.Network.RemoteIP=a.Network.RemoteIP,a.Network.LocalIP
+ b.Tunnel=a.Tunnel;b.Tunnel.LocalAddr,b.Tunnel.RemoteAddr=a.Tunnel.RemoteAddr,a.Tunnel.LocalAddr
+ b.Profile=a.Profile
+ if e=Validate(b);e!=nil{return "",e};return JoinLink(b)
+}
+// PeerAllowedIPs only controls WireGuard cryptokey routing; it never creates OS routes.
+func PeerAllowedIPs(c Config) []string {
+ if len(c.AllowedIPs)==0{return []string{"0.0.0.0/0"}}
+ out:=append([]string{Inner(c.Tunnel.RemoteAddr)+"/32"},c.AllowedIPs...)
+ return append(out,c.Routes...)
+}
+func decodeJoin(s string,checkExpiry bool)(Config,error){
  var i invitation
  if len(s)>65536||!strings.HasPrefix(s,"echoguard://join/"){return i.Config,errors.New("invalid join link")}
  b,e:=base64.RawURLEncoding.DecodeString(strings.TrimPrefix(s,"echoguard://join/"));if e!=nil{return i.Config,e}
  d:=json.NewDecoder(bytes.NewReader(b));d.DisallowUnknownFields();if e=d.Decode(&i);e!=nil{return i.Config,e}
- if i.Version!=1||i.Expires<time.Now().Unix()||i.Config.Role!="server"{return i.Config,errors.New("expired or unsupported invitation")}
+ if i.Version!=1||(checkExpiry&&i.Expires<time.Now().Unix())||i.Config.Role!="server"{return i.Config,errors.New("expired or unsupported invitation")}
  return i.Config,Validate(i.Config)
 }

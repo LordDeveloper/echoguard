@@ -8,12 +8,21 @@ case "$(uname -m)" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; *) echo "
 [[ "$VERSION" == latest || "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || { echo "Invalid version"; exit 1; }
 command -v systemctl >/dev/null || { echo "systemd required";exit 1; }
 command -v apt-get >/dev/null || { echo "This installer currently supports Debian/Ubuntu with apt.";exit 1; }
+[[ -r /etc/os-release ]] || { echo "Missing distribution information"; exit 1; }
+. /etc/os-release
+case "${ID:-}:${VERSION_ID:-}" in
+ ubuntu:22.04) distro=ubuntu22.04;;
+ ubuntu:24.04) distro=ubuntu24.04;;
+ debian:12) distro=debian12;;
+ debian:13) distro=debian13;;
+ *) echo "Unsupported distribution: ${ID:-unknown} ${VERSION_ID:-unknown}. Available: Ubuntu 22.04/24.04, Debian 12/13."; exit 1;;
+esac
 # Never compile on the target server.
 apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl tar wireguard-tools iproute2 ethtool
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl tar wireguard-tools iproute2 ethtool nftables procps
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-name="echoguard-linux-$arch.tar.gz"
+name="echoguard-linux-$distro-$arch.tar.gz"
 if [[ "$VERSION" == latest ]];then base="https://github.com/$REPO/releases/latest/download";else base="https://github.com/$REPO/releases/download/$VERSION";fi
 curl -fLS --retry 3 "$base/$name" -o "$tmp/$name"
 curl -fLS --retry 3 "$base/$name.sha256" -o "$tmp/$name.sha256"

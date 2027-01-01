@@ -13,28 +13,26 @@ go test ./...
 go build -o echoguard ./cmd/echoguard
 ```
 
-GitHub Actions runs tests on branch pushes and builds native AMD64/ARM64 release bundles on version tags. No build toolchain on the target. Release bundles contain the pinned upstream Tutu CLI and corresponding source. Existing tuctl is not overwritten. Current target: Ubuntu 24.04 and compatible Debian/Ubuntu hosts, kernel eBPF/WireGuard support required; other versions are not certified.
+GitHub Actions runs tests on branch pushes and builds native release bundles on version tags or a change to `VERSION`. Ubuntu 22.04/24.04 and Debian 12/13 each have AMD64/ARM64 packages. The release job creates the tag and uploads all eight archives plus SHA256 files after the build matrix succeeds. Existing tuctl is not overwritten. No target-side compiler is required.
 
-After a tested tagged release is published:
+After a release is published:
 ```sh
 bash <(curl -fsSL https://raw.githubusercontent.com/LordDeveloper/echoguard/master/install.sh)
 ```
 
-The optional kernel-specific checksum module is **not** prebuilt for all kernels. This release reports its availability; it does not modify NIC offloading, install DKMS or reboot. Diagnose checksum/capture before production deployment.
+The optional kernel-specific checksum module is not prebuilt for all kernels. EchoGuard reports its availability; it does not modify NIC offloading or install DKMS.
 
 ## Create and join
 
-On A (Tutu client):
-```sh
-sudo echoguard tunnel add
-# or noninteractive:
-sudo echoguard tunnel add --name blu --local 192.0.2.10 --remote 198.51.100.20 --local-addr 172.24.2.1/30 --remote-addr 172.24.2.2/30 --uid 123 --port 52997
-```
-On B (Tutu server):
-```sh
-sudo echoguard join
-```
-Paste the displayed link into B's prompt. It contains B's private key/PSK and expires locally after 24 hours; no A private key. Keep it secret; offline expiry is not a distributed one-time-use guarantee. The CLI writes mode 0600 files. The daemon applies changes asynchronously; inspect `echoguard status` and `journalctl -u echoguard`. Choose fresh interface, subnet, UID and port; existing objects are not overwritten. A and B have independent YAML. Mapping ports live on the receiving side only.
+Run `echoguard` as root. On A select **Create tunnel**. The wizard suggests a fresh random name, /30, UID and UDP port; pressing Enter accepts each suggestion. Both public endpoint IPs are supplied by the operator. On B open EchoGuard and select **Join tunnel**, then paste the private invitation. The selected tunnel name is also its Linux interface name and YAML filename.
+
+To get or refresh an invitation: **Tunnel management → select tunnel → SetUp Link** on A. The private link contains B's private key/PSK and is valid for 24 hours. Do not share it publicly. Offline expiry is not a distributed one-time-use guarantee.
+
+## Routing
+
+The default WireGuard AllowedIPs is now `0.0.0.0/0` for the one authenticated peer in each interface. EchoGuard uses raw WireGuard configuration and does not add a default route. Routing is explicitly controlled by Linux or the optional YAML routes list, so adding a host route to a named tunnel is enough to authorize WireGuard encryption for that destination.
+
+For Internet egress on the far host, the wizard offers scoped SNAT plus IPv4 forwarding. Existing configurations can opt in via **Tunnel management → Internet Exit / SNAT** (or YAML `exit: true`). This changes the shared IPv4 forwarding setting only on the opt-in exit host, and creates a per-tunnel nftables NAT table scoped to ingress tunnel and selected physical egress interface. The global forwarding setting is never automatically turned off. Existing firewall forward-drop rules must separately allow the traffic; EchoGuard does not bypass them. Optional `allowed_ips` can restrict peer traffic (the inner peer and configured routes are also included); the default trusts the authenticated peer to route IPv4.
 
 ## Port syntax
 ```yaml

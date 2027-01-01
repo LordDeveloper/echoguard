@@ -5,7 +5,8 @@ import(
  "context"
  "encoding/json"
  "errors"
- "flag"
+ "net/netip"
+ "regexp"
  "fmt"
  "io"
  "os"
@@ -37,44 +38,102 @@ func lockEdit(f func()error)error{
  l,e:=os.OpenFile(filepath.Join(dir,".edit.lock"),os.O_CREATE|os.O_RDWR,0600);if e!=nil{return e};defer l.Close()
  if e=syscall.Flock(int(l.Fd()),syscall.LOCK_EX);e!=nil{return e};defer syscall.Flock(int(l.Fd()),syscall.LOCK_UN);return f()
 }
+func existingConfigs() []config.Config {
+ entries,_:=os.ReadDir(dir);var configs []config.Config
+ for _,ent:=range entries{if ent.IsDir()||!strings.HasSuffix(ent.Name(),".yaml"){continue};if c,e:=config.Read(filepath.Join(dir,ent.Name()));e==nil{configs=append(configs,c)}}
+ return configs
+}
+func wizardDefaults()(config.Suggestions,error){
+ names:=map[string]bool{};uids:=map[int]bool{};ports:=map[int]bool{};var nets []netip.Prefix
+ for _,c:=range existingConfigs(){names[c.Name]=true;uids[c.Tunnel.UID]=true;ports[c.Tunnel.Port]=true;if p,e:=netip.ParsePrefix(c.Tunnel.LocalAddr);e==nil{nets=append(nets,p.Masked())}}
+ entries,_:=os.ReadDir(dir);for _,ent:=range entries{if strings.HasSuffix(ent.Name(),".yaml"){names[strings.TrimSuffix(ent.Name(),".yaml")]=true}}
+ r:=engine.Exec{}
+ if b,e:=r.Run("ip","-j","link","show");e==nil{var links []struct{IfName string `json:"ifname"`};if json.Unmarshal([]byte(b),&links)==nil{for _,l:=range links{names[l.IfName]=true}}}
+ b,e:=r.Run("ip","-j","-4","route","show","table","all");if e!=nil{return config.Suggestions{},e}
+ var routes []struct{Dst string `json:"dst"`};if e=json.Unmarshal([]byte(b),&routes);e!=nil{return config.Suggestions{},e}
+ for _,rt:=range routes{if rt.Dst==""||rt.Dst=="default"{continue};if p,e:=netip.ParsePrefix(rt.Dst);e==nil{if p.Bits()>0{nets=append(nets,p.Masked())}}else if a,e:=netip.ParseAddr(rt.Dst);e==nil&&a.Is4(){nets=append(nets,netip.PrefixFrom(a,32))}}
+ if b,e:=r.Run("tuctl","status");e==nil{re:=regexp.MustCompile(`UID:\s*([0-9]+)`);for _,m:=range re.FindAllStringSubmatch(b,-1){n,_:=strconv.Atoi(m[1]);uids[n]=true};re=regexp.MustCompile(`(?:Dport|Port):\s*([0-9]+)`);for _,m:=range re.FindAllStringSubmatch(b,-1){n,_:=strconv.Atoi(m[1]);ports[n]=true}}
+ if b,e:=os.ReadFile("/etc/tutuicmptunnel/uids");e==nil{for _,line:=range strings.Split(string(b),"\n"){f:=strings.Fields(line);if len(f)>1{n,e:=strconv.Atoi(f[0]);if e==nil{uids[n]=true}}}}
+ return config.Suggest(names,uids,ports,nets,func(p int)bool{b,e:=r.Run("ss","-H","-lun","sport","=",":"+strconv.Itoa(p));return e!=nil||strings.TrimSpace(b)!=""})
+}
+func localIPHint(remote,iface string)string{
+ r:=engine.Exec{};if !config.IPv4(remote){return ""}
+ b,e:=r.Run("ip","-j","-4","route","get",remote);if e!=nil{return ""}
+ var rs []struct{Dev string `json:"dev"`;Src string `json:"prefsrc"`}
+ if json.Unmarshal([]byte(b),&rs)==nil&&len(rs)>0&&rs[0].Dev==iface{return rs[0].Src};return ""
+}
+func peerHint(local,def string)string{
+ p,e:=netip.ParsePrefix(local);if e!=nil||!p.Addr().Is4(){return def}
+ a:=p.Addr();v:=a.As4()[3]
+ if p.Bits()==30{switch v&3{case 1:return a.Next().String()+"/30";case 2:return a.Prev().String()+"/30"}}
+ if p.Bits()==31{if v&1==0{return a.Next().String()+"/31"};return a.Prev().String()+"/31"}
+ return def
+}
+func checkPairConflicts(c config.Config)error{
+ p:=netip.MustParsePrefix(c.Tunnel.LocalAddr).Masked()
+ for _,other:=range existingConfigs(){q,e:=netip.ParsePrefix(other.Tunnel.LocalAddr);if other.Tunnel.UID==c.Tunnel.UID||other.Tunnel.Port==c.Tunnel.Port||(e==nil&&q.Overlaps(p)){return fmt.Errorf("UID, port or subnet conflicts with saved tunnel %s",other.Name)}}
+ return nil
+}
 func add(args []string)error{
- f:=flag.NewFlagSet("tunnel add",flag.ContinueOnError)
- name:=f.String("name","","tunnel name");local:=f.String("local","","A public IPv4");remote:=f.String("remote","","B public IPv4");iface:=f.String("interface","eth0","physical NIC on A");remoteIface:=f.String("remote-interface","eth0","physical NIC on B")
- a:=f.String("local-addr","10.250.98.1/30","inner A address");b:=f.String("remote-addr","10.250.98.2/30","inner B address");uid:=f.Int("uid",123,"Tutu UID");port:=f.Int("port",52997,"UDP port");profile:=f.String("profile","balanced","profile");mtu:=f.Int("mtu",0,"MTU override")
- if e:=f.Parse(args);e!=nil{return e};if f.NArg()!=0{return errors.New("unexpected positional argument")}
- if *name==""{*name=ask("Tunnel name","blu");*local=ask("A public IPv4",*local);*remote=ask("B public IPv4",*remote);*iface=ask("A physical device",*iface);*remoteIface=ask("B physical device",*remoteIface);*a=ask("A inner CIDR",*a);*b=ask("B inner CIDR",*b);u,e:=strconv.Atoi(ask("UID",strconv.Itoa(*uid)));if e!=nil{return e};*uid=u;p,e:=strconv.Atoi(ask("UDP port",strconv.Itoa(*port)));if e!=nil{return e};*port=p;*profile=ask("Profile",*profile)}
- pf,ok:=config.Profiles[*profile];if !ok{return errors.New("unknown profile")};if *mtu==0{*mtu=pf.MTU}
- ca,cb,e:=config.Pair(config.Config{Name:*name,Enabled:true,Network:config.Network{Interface:*iface,LocalIP:*local,RemoteIP:*remote},Tunnel:config.Tunnel{LocalAddr:*a,RemoteAddr:*b,UID:*uid,Port:*port,MTU:*mtu,Keepalive:pf.Keepalive},Profile:*profile})
+ if len(args)!=0{return errors.New("use the interactive Create tunnel wizard")}
+ if e:=root();e!=nil{return e}
+ def,e:=wizardDefaults();if e!=nil{return e}
+ name:=ask("Tunnel name (also interface)",def.Name)
+ remote:=ask("B public IPv4","");iface:=ask("A physical device","eth0")
+ local:=ask("A public IPv4",localIPHint(remote,iface))
+ remoteIface:=ask("B physical device","eth0")
+ a:=ask("A inner CIDR",def.LocalAddr);b:=ask("B inner CIDR",peerHint(a,def.RemoteAddr))
+ uid,e:=strconv.Atoi(ask("UID",strconv.Itoa(def.UID)));if e!=nil{return e}
+ port,e:=strconv.Atoi(ask("UDP port",strconv.Itoa(def.Port)));if e!=nil{return e}
+ profile:=ask("Profile","balanced");pf,ok:=config.Profiles[profile];if !ok{return errors.New("unknown profile")}
+ mtu,e:=strconv.Atoi(ask("MTU",strconv.Itoa(pf.MTU)));if e!=nil{return e}
+ keepalive,e:=strconv.Atoi(ask("Keepalive",strconv.Itoa(pf.Keepalive)));if e!=nil{return e}
+ exit:=strings.ToLower(ask("Enable Internet exit on B (SNAT + global IPv4 forwarding; yes/no)","yes"))
+ if exit!="yes"&&exit!="no"{return errors.New("answer yes or no")}
+ ca,cb,e:=config.Pair(config.Config{Name:name,Enabled:true,Network:config.Network{Interface:iface,LocalIP:local,RemoteIP:remote},Tunnel:config.Tunnel{LocalAddr:a,RemoteAddr:b,UID:uid,Port:port,MTU:mtu,Keepalive:keepalive},Profile:profile})
  if e!=nil{return e}
- cb.Network.Interface=*remoteIface;if e=config.Validate(cb);e!=nil{return e}
+ cb.Network.Interface=remoteIface;cb.Exit=exit=="yes";if e=config.Validate(cb);e!=nil{return e}
  link,e:=config.JoinLink(cb);if e!=nil{return e}
  e=lockEdit(func()error{
   path,e:=namePath(ca.Name);if e!=nil{return e};if _,e=os.Lstat(path);!os.IsNotExist(e){return errors.New("tunnel config already exists or is inaccessible")}
+  if e=checkPairConflicts(ca);e!=nil{return e}
   invitation:=filepath.Join(dir,"state",ca.Name+".join")
   if e=config.Atomic(invitation,[]byte(link+"\n"),true);e!=nil{return e}
   if e=config.Write(dir,ca,true);e!=nil{_ = os.Remove(invitation);return e};return nil
  })
  if e!=nil{return e}
- fmt.Printf("Configured %s. Apply is asynchronous; use 'echoguard status'.\nOn B: run 'echoguard join' and paste the private invitation (valid 24h):\n%s\n",ca.Name,link)
+ fmt.Printf("Configured %s. Apply is asynchronous. On B select Join tunnel and paste the private invitation (valid 24h):\n%s\n",ca.Name,link)
+ ask("Press Enter to return","")
  return nil
+}
+func setupLink(name string,pause bool)error{
+ var link string
+ e:=lockEdit(func()error{
+  a,e:=read(name);if e!=nil{return e};if a.Role!="client"{return errors.New("Setup Link is only stored on the creating (A) server")}
+  p:=filepath.Join(dir,"state",name+".join")
+  b,e:=os.ReadFile(p);if e!=nil{return e};link,e=config.RefreshJoin(strings.TrimSpace(string(b)),a);if e!=nil{return e}
+  return config.Atomic(p,[]byte(link+"\n"),false)
+ })
+ if e!=nil{return e};fmt.Println(link);fmt.Println("Private invitation; valid for 24 hours. Do not share it publicly.")
+ if pause{ask("Press Enter to return","")};return nil
 }
 func join(args []string)error{
  var link string
  if len(args)==0{link=ask("Paste private join link","")}else if len(args)==1&&args[0]=="--stdin"{b,e:=io.ReadAll(io.LimitReader(os.Stdin,65537));if e!=nil{return e};link=strings.TrimSpace(string(b))}else if len(args)==1{link=args[0]}else{return errors.New("usage: echoguard join [--stdin]")}
- c,e:=config.DecodeJoin(link);if e!=nil{return e};if e=lockEdit(func()error{return config.Write(dir,c,true)});e!=nil{return e};fmt.Println("Joined",c.Name,"— daemon will apply the config");return nil
+ c,e:=config.DecodeJoin(link);if e!=nil{return e};if c.Exit{if len(args)!=0{return errors.New("join with Internet exit requires interactive Join tunnel confirmation")};answer:=strings.ToLower(ask("Allow Internet exit (SNAT + global IPv4 forwarding; yes/no)","yes"));if answer!="yes"&&answer!="no"{return errors.New("answer yes or no")};c.Exit=answer=="yes"};if e=lockEdit(func()error{if e:=checkPairConflicts(c);e!=nil{return e};return config.Write(dir,c,true)});e!=nil{return e};fmt.Println("Joined",c.Name,"— daemon will apply the config");return nil
 }
 func withName(args []string)(string,error){if len(args)==0{n:=ask("Tunnel name","");if n==""{return "",errors.New("name required")};return n,nil};if len(args)!=1{return "",errors.New("provide one tunnel name")};return args[0],nil}
 func tunnel(args []string)error{
- if len(args)==0{return errors.New("tunnel add|list|start|stop|restart|delete|edit|join-link|diagnose")}
+ if len(args)==0{return errors.New("tunnel list|start|stop|restart|delete|edit|join-link|diagnose|exit")}
  cmd:=args[0];args=args[1:]
  switch cmd{
- case "add":return add(args)
  case "list":return show(false)
- case "start","stop","restart","edit","delete","join-link","diagnose":
+ case "start","stop","restart","edit","delete","join-link","diagnose","exit":
   if cmd=="delete"&&len(args)==2&&args[1]=="--yes"{p,e:=namePath(args[0]);if e!=nil{return e};return lockEdit(func()error{if e=os.Remove(p);e!=nil{return e};_ = os.Remove(filepath.Join(dir,"state",args[0]+".join"));return nil})}
   name,e:=withName(args);if e!=nil{return e};p,e:=namePath(name);if e!=nil{return e}
   switch cmd{
-  case "join-link":b,e:=os.ReadFile(filepath.Join(dir,"state",name+".join"));if e!=nil{return e};if _,e=config.DecodeJoin(strings.TrimSpace(string(b)));e!=nil{return e};fmt.Print(string(b));return nil
+  case "join-link":return setupLink(name,false)
+  case "exit":return lockEdit(func()error{c,e:=read(name);if e!=nil{return e};def:="yes";if c.Exit{def="no"};answer:=strings.ToLower(ask("Enable Internet exit (SNAT + global IPv4 forwarding; yes/no)",def));if answer!="yes"&&answer!="no"{return errors.New("answer yes or no")};c.Exit=answer=="yes";return config.Write(dir,c,false)})
   case "diagnose":return diagnose(name)
   case "edit":
    if e=root();e!=nil{return e};if _,e=read(name);e!=nil{return e}
@@ -121,7 +180,7 @@ func diagnose(name string)error{
 }
 func doctor()error{
  fmt.Println("EchoGuard",version)
- for _,b:=range []string{"ip","wg","tuctl","tc","ss","ethtool","systemctl"}{p,e:=exec.LookPath(b);if e!=nil{fmt.Println("MISSING",b)}else{fmt.Println("OK",b,p)}}
+ for _,b:=range []string{"ip","wg","tuctl","tc","ss","ethtool","nft","sysctl","systemctl"}{p,e:=exec.LookPath(b);if e!=nil{fmt.Println("MISSING",b)}else{fmt.Println("OK",b,p)}}
  if _,e:=os.Stat("/sys/module/tutu_csum_fixup");e!=nil{fmt.Println("Checksum fixup module not loaded; check outbound ICMP checksum. Do not disable offloading on a production NIC without approval.")}else{fmt.Println("Checksum fixup module loaded")}
  _,_=fmt.Fprintln(os.Stdout,"Tutu/daemon status:")
  r:=engine.Exec{};s,e:=r.Run("tuctl","status");fmt.Print(s);if e!=nil{fmt.Println(e)};return show(false)
@@ -133,8 +192,10 @@ func service(args []string)error{
  c:=exec.Command("systemctl",args[0],"echoguard.service","--no-pager");c.Stdout=os.Stdout;c.Stderr=os.Stderr;return c.Run()
 }
 func run(a []string)error{
- if len(a)==0{return tui.Run(runtimeDir,version)}
+ if len(a)==0{return tui.Run(dir,runtimeDir,version)}
  switch a[0]{
+ case "__create":return add(a[1:])
+ case "__setup-link":if len(a)!=2{return errors.New("tunnel name required")};return setupLink(a[1],true)
  case "--version","version":fmt.Println("echoguard",version);return nil
  case "daemon":if e:=root();e!=nil{return e};ctx,cancel:=signal.NotifyContext(context.Background(),syscall.SIGTERM,syscall.SIGINT);defer cancel();return (&engine.Daemon{Dir:dir,Runtime:runtimeDir,Runner:engine.Exec{}}).Run(ctx)
  case "tunnel":return tunnel(a[1:])
