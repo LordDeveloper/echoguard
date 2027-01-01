@@ -16,6 +16,7 @@ import (
  "strconv"
  "strings"
  "time"
+ "unicode"
 
  "gopkg.in/yaml.v3"
 )
@@ -169,14 +170,32 @@ func PeerAllowedIPs(c Config) []string {
  out:=append([]string{Inner(c.Tunnel.RemoteAddr)+"/32"},c.AllowedIPs...)
  return append(out,c.Routes...)
 }
+// NormalizeJoin accepts terminal-wrapped invitations and removes invisible
+// formatting artifacts copied from terminal emulators. It never guesses data.
+func NormalizeJoin(s string)string{
+ return strings.Map(func(r rune)rune{if unicode.IsSpace(r)||r=='\u200b'||r=='\ufeff'||r=='\u00ad'{return -1};return r},s)
+}
+var ErrIncompleteInvitation=errors.New("Incomplete invitation: copy the entire Setup Link on A (press C) and paste again")
 func decodeJoin(s string,checkExpiry bool)(Config,error){
  var i invitation
- s=strings.Join(strings.Fields(s),"")
- if len(s)>65536||!strings.HasPrefix(s,"echoguard://"){return i.Config,errors.New("invalid join link")}
+ s=NormalizeJoin(s)
+ if len(s)>65536{return i.Config,errors.New("Invitation exceeds maximum length")}
+ if s==""{return i.Config,errors.New("Paste a complete EchoGuard invitation")}
+ if !strings.HasPrefix(s,"echoguard://"){return i.Config,errors.New("Invalid invitation: expected echoguard://")}
  payload:=strings.TrimPrefix(s,"echoguard://")
  payload=strings.TrimPrefix(payload,"join/") // legacy links
- b,e:=base64.RawURLEncoding.DecodeString(payload);if e!=nil{return i.Config,e}
- if bytes.HasPrefix(b,[]byte(inviteMagic)){i,e=decodeInviteV2(b);if e!=nil{return i.Config,e}}else{d:=json.NewDecoder(bytes.NewReader(b));d.DisallowUnknownFields();if e=d.Decode(&i);e!=nil{return i.Config,e};if i.Version!=1{return i.Config,errors.New("unsupported legacy invitation")}}
- if (i.Version!=1&&i.Version!=2)||(checkExpiry&&i.Expires<time.Now().Unix())||i.Config.Role!="server"{return i.Config,errors.New("expired or unsupported invitation")}
+ if payload==""{return i.Config,ErrIncompleteInvitation}
+ for _,r:=range payload{if !(r>='a'&&r<='z'||r>='A'&&r<='Z'||r>='0'&&r<='9'||r=='-'||r=='_'){return i.Config,errors.New("Invalid characters in invitation; copy only the complete Setup Link")}}
+ if len(payload)%4==1{return i.Config,ErrIncompleteInvitation}
+ b,e:=base64.RawURLEncoding.DecodeString(payload);if e!=nil{return i.Config,errors.New("Invalid invitation encoding; copy the full Setup Link again")}
+ if len(b)==0||bytes.HasPrefix([]byte(inviteMagic),b){return i.Config,ErrIncompleteInvitation}
+ if bytes.HasPrefix(b,[]byte(inviteMagic)){i,e=decodeInviteV2(b)}else{
+  d:=json.NewDecoder(bytes.NewReader(b));d.DisallowUnknownFields();e=d.Decode(&i)
+  if e==nil{var trailing any;if d.Decode(&trailing)!=io.EOF{return i.Config,errors.New("Unexpected data after invitation")};if i.Version!=1{return i.Config,errors.New("Unsupported legacy invitation")}}
+ }
+ if errors.Is(e,io.EOF)||errors.Is(e,io.ErrUnexpectedEOF){return i.Config,ErrIncompleteInvitation}
+ if e!=nil{return i.Config,errors.New("Invalid or damaged invitation; generate a fresh Setup Link on A")}
+ if i.Version!=1&&i.Version!=2||i.Config.Role!="server"{return i.Config,errors.New("Unsupported invitation")}
+ if checkExpiry&&i.Expires<time.Now().Unix(){return i.Config,errors.New("Invitation expired; open a fresh Setup Link on A")}
  return i.Config,Validate(i.Config)
 }

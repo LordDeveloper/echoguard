@@ -49,7 +49,7 @@ func (m Model) activate(args []string)(Model,tea.Cmd){
  switch args[0]{
  case "__create":return m.launch([]string{"__defaults"},"","defaults")
  case "join":
-  return m.openForm("join",wizard{title:"Join tunnel",fields:[]field{{title:"Paste private invitation",validate:func(s string)error{_,e:=config.DecodeJoin(s);return e}}}})
+  return m.openForm("join",newJoinWizard())
  case "__setup-link":return m.launch([]string{"tunnel","join-link",args[1]},"","link")
  case "doctor":return m.launch(args,"","output")
  case "port":
@@ -117,13 +117,13 @@ func nonempty(s string)error{if strings.TrimSpace(s)==""{return fmt.Errorf("Valu
 func (m Model) sendJoin(exit bool)(Model,tea.Cmd){
  b,e:=json.Marshal(struct{Link string;Exit bool}{m.SecretLink,exit});m.SecretLink=""
  if e!=nil{m.Err=e.Error();return m,nil}
- return m.launch([]string{"__join-confirmed"},string(b),"output")
+ m.Busy=true;m.Err="";m.JoinStage=1;m.JoinStarted=time.Now();return m,joinCommand(string(b))
 }
 func (m Model) processReturned(v returned)(Model,tea.Cmd){
- m.Busy=false;m.Diagnostics=nil
+ m.Busy=false;m.Diagnostics=nil;m.JoinStage=0;m.JoinStarted=time.Time{}
  if v.err!=nil{
   msg:=strings.TrimSpace(v.output);if msg==""{msg=v.err.Error()}
-  m.OutputTitle="Command failed";m.Output="";m.Diagnostics=[]DiagnosticSection{{Title:"Error",Rows:[]DiagnosticRow{{Label:"Details",Value:msg,Color:"203"}}}};m.OutputOffset=0
+  m.OutputTitle="Command failed";if v.kind=="join"{m.OutputTitle="Join failed"};m.Output="";m.Diagnostics=[]DiagnosticSection{{Title:"Error",Rows:[]DiagnosticRow{{Label:"Details",Value:msg,Color:"203"}}}};m.OutputOffset=0
   return m,nil
  }
  switch v.kind{
@@ -141,6 +141,8 @@ func (m Model) processReturned(v returned)(Model,tea.Cmd){
  case "diagnostics":
   if e:=json.Unmarshal([]byte(v.output),&m.Diagnostics);e!=nil{m.OutputTitle="Diagnostics";m.Output="Could not decode diagnostics.";m.OutputOffset=0;return m,nil}
   m.OutputTitle="Diagnostics — "+m.Name;m.OutputOffset=0;m.Output=""
+ case "join":
+  m.OutputTitle="Join result";m.OutputOffset=0;m.Output=v.output
  case "output":
   m.OutputTitle="Result";m.Output=v.output;if strings.TrimSpace(m.Output)==""{m.Output="Operation completed."};m.OutputOffset=0
  }

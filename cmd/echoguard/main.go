@@ -225,17 +225,45 @@ func reopenMenu(e error)error{
 }
 func joinConfirmed()error{
  if e:=root();e!=nil{return e}
+ stage:=func(n int){fmt.Printf("%s%d\n",tui.JoinStagePrefix,n)}
+ stage(1)
  var req struct{Link string;Exit bool}
- if e:=json.NewDecoder(io.LimitReader(os.Stdin,131072)).Decode(&req);e!=nil{return e}
+ if e:=json.NewDecoder(io.LimitReader(os.Stdin,131072)).Decode(&req);e!=nil{return errors.New("Incomplete join request; paste the full invitation again")}
  c,e:=config.DecodeJoin(req.Link);if e!=nil{return e}
  c.Exit=c.Exit&&req.Exit
- return saveJoined(c)
+ return saveJoinedProgress(c,stage)
 }
-func saveJoined(c config.Config)error{
+func saveJoined(c config.Config)error{return saveJoinedProgress(c,nil)}
+func saveJoinedProgress(c config.Config,stage func(int))error{
  if e:=root();e!=nil{return e}
+ if stage!=nil{stage(2)}
  resolved,e:=engine.ResolveJoinInterface(c,engine.Exec{});if e!=nil{return e}
+ if stage!=nil{stage(3)}
+ saved:=time.Now()
  if e=lockEdit(func()error{if e:=checkPairConflicts(resolved);e!=nil{return e};return config.Write(dir,resolved,true)});e!=nil{return e}
- fmt.Printf("Joined %s — local IPv4 %s on %s; daemon will apply the config\n",resolved.Name,resolved.Network.LocalIP,resolved.Network.Interface)
+ fmt.Printf("Configuration saved: %s — local IPv4 %s on %s\n",resolved.Name,resolved.Network.LocalIP,resolved.Network.Interface)
+ if stage==nil{fmt.Println("Daemon will apply the config.");return nil}
+ stage(4)
+ if !resolved.Enabled{fmt.Println("Tunnel saved in stopped state.");return nil}
+ // Reconciliation is asynchronous; use a bounded wait, never claim a
+ // successful handshake just because the YAML was written.
+ deadline:=time.Now().Add(12*time.Second)
+ for time.Now().Before(deadline){
+  if f,e:=os.Stat(engine.StatusFile(runtimeDir));e==nil&&!f.ModTime().Before(saved){
+   if states,e:=engine.ReadStatus(runtimeDir);e==nil{
+    for _,s:=range states{
+     if s.Name!=resolved.Name||s.Role!=resolved.Role||s.Local!=resolved.Tunnel.LocalAddr||s.Outer!=resolved.Network.RemoteIP||s.UID!=resolved.Tunnel.UID{continue}
+     switch s.Status{
+     case "error","invalid":return fmt.Errorf("Configuration saved, but daemon apply failed: %s",s.Error)
+     case "running":fmt.Println("Tunnel applied; handshake established.");return nil
+     case "waiting","stale":fmt.Println("Tunnel applied; waiting for a fresh handshake. Check Tunnel status.");return nil
+     }
+    }
+   }
+  }
+  time.Sleep(500*time.Millisecond)
+ }
+ fmt.Println("Configuration saved; daemon apply still pending. Check Tunnel status for the final result.")
  return nil
 }
 func repairInterface(name string)error{

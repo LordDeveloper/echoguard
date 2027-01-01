@@ -43,7 +43,7 @@ var actions=[]item{
 }
 type tick time.Time
 type returned struct{err error; update bool; deleted,kind,output string}
-type Model struct{Cursor,Page,TunnelCursor,ActionCursor,Width,Height,StatusOffset,StatusBack,ConfirmOffset int;Dir,Runtime,Version,Name string;States []engine.State;Err string; ConfirmTitle string; ConfirmArgs []string; ConfirmYes,Updated,DaemonAvailable bool; PendingDeletes map[string]bool; Form *wizard; FormKind string; Link *linkView; Busy bool; OutputTitle,Output,SecretLink string; OutputOffset int; Diagnostics []DiagnosticSection; PortArgs []string}
+type Model struct{Cursor,Page,TunnelCursor,ActionCursor,Width,Height,StatusOffset,StatusBack,ConfirmOffset int;Dir,Runtime,Version,Name string;States []engine.State;Err string; ConfirmTitle string; ConfirmArgs []string; ConfirmYes,Updated,DaemonAvailable bool; PendingDeletes map[string]bool; Form *wizard; FormKind string; Link *linkView; Busy bool; OutputTitle,Output,SecretLink string; OutputOffset int; Diagnostics []DiagnosticSection; PortArgs []string; JoinStage int; JoinStarted time.Time}
 func refresh()tea.Cmd{return tea.Tick(time.Second,func(t time.Time)tea.Msg{return tick(t)})}
 func (m Model) Init()tea.Cmd{return refresh()}
 func (m *Model) reload(){
@@ -84,6 +84,8 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
  case tea.WindowSizeMsg:m.Width=v.Width;m.Height=v.Height;if m.Form!=nil{m.Form.width=v.Width;m.Form.height=v.Height};if m.Link!=nil{m.Link.width=v.Width;m.Link.height=v.Height};return m,nil
  case clipboardResult:if m.Link!=nil{next,cmd:=m.Link.Update(v);link:=next.(linkView);m.Link=&link;return m,cmd};return m,nil
  case tick:m.reload();return m,refresh()
+ case joinEvent:
+  if v.result!=nil{return m.Update(*v.result)};m.JoinStage=v.stage;return m,nextJoinEvent(v.events)
  case returned:
   if v.update&&v.err==nil{m.Busy=false;m.Updated=true;return m,tea.Quit}
   if v.err!=nil{m.Err=v.err.Error()}else{
@@ -107,7 +109,7 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
   }
   if m.Link!=nil{
    if key=="esc"||key=="enter"||key=="q"{m.Link=nil;return m,nil}
-   next,cmd:=m.Link.Update(v);link:=next.(linkView);m.Link=&link;return m,cmd
+   link:=*m.Link;link.height=m.bodyHeight();next,cmd:=link.Update(v);updated:=next.(linkView);m.Link=&updated;return m,cmd
   }
   if m.OutputTitle!=""{
    switch key{case "esc","enter","q","0":m.OutputTitle="";m.Output="";m.Diagnostics=nil;m.OutputOffset=0;m.Err="";case "up","k":m.OutputOffset--;case "down","j":m.OutputOffset++;case "pgup":m.OutputOffset-=m.statusLimit();case "pgdown":m.OutputOffset+=m.statusLimit()}
@@ -169,6 +171,7 @@ func(m Model)View()string{
  if tooSmall(m.Width,h){return header+resizeNotice(m.Width)};return header+m.bodyView(h)
 }
 func(m Model)bodyView(h int)string{
+ if m.Busy&&m.JoinStage>0{return m.joinView()}
  if m.Busy{var b strings.Builder;w:=contentWidth(m.Width);compactHeader(&b,w,"Working");b.WriteString(yellow.Render("Please wait…"));return b.String()}
  if m.Form!=nil{form:=*m.Form;form.width=m.Width;form.height=h;return form.bodyView()}
  if m.Link!=nil{link:=*m.Link;link.width=m.Width;link.height=h;return link.bodyView()}

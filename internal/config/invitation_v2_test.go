@@ -27,3 +27,13 @@ func TestCompactInvitationExtrasAndMalformed(t *testing.T){
  if _,e=DecodeJoin("echoguard://"+base64.RawURLEncoding.EncodeToString(raw));e==nil{t.Fatal("expired invite accepted")}
  for n:=0;n<40;n++{if _,e=decodeInviteV2(raw[:n]);e==nil{t.Fatal("truncated invitation accepted",n)}}
 }
+
+func TestWrappedAndTruncatedInvitation(t *testing.T){
+ _,b,e:=Pair(sample());if e!=nil{t.Fatal(e)}
+ link,e:=JoinLink(b);if e!=nil{t.Fatal(e)}
+ wrapped:="\ufeff"+link[:78]+"\r\n  "+link[78:156]+"\u200b\n"+link[156:]+"\n"
+ got,e:=DecodeJoin(wrapped);if e!=nil||!reflect.DeepEqual(got,b){t.Fatal("wrapped invite failed",e)}
+ for _,n:=range []int{12,18,40,78,len(link)-8,len(link)-1}{
+  _,e:=DecodeJoin(link[:n]);if e==nil||!strings.Contains(strings.ToLower(e.Error()),"incomplete"){t.Fatalf("truncated invitation not diagnosed (%d): %v",n,e)}
+ }
+}
