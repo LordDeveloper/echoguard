@@ -74,6 +74,10 @@ func add(args []string)error{
  if e:=root();e!=nil{return e}
  def,e:=wizardDefaults();if e!=nil{return e}
  w,e:=tui.CreateWizard(def,localIPHint);if errors.Is(e,tui.ErrCancelled){return nil};if e!=nil{return e}
+ return saveWizard(w,true)
+}
+func saveWizard(w tui.WizardResult,show bool)error{
+ if e:=root();e!=nil{return e}
  a,b,e:=config.SubnetPair(w.Subnet);if e!=nil{return e}
  ca,cb,e:=config.Pair(config.Config{Name:w.Name,Enabled:true,Network:config.Network{Interface:w.Interface,LocalIP:w.Local,RemoteIP:w.Remote},Tunnel:config.Tunnel{LocalAddr:a,RemoteAddr:b,UID:w.UID,Port:w.Port,MTU:w.MTU,Keepalive:w.Keepalive},Profile:w.Profile})
  if e!=nil{return e}
@@ -87,6 +91,7 @@ func add(args []string)error{
   if e=config.Write(dir,ca,true);e!=nil{_ = os.Remove(invitation);return e};return nil
  })
  if e!=nil{return e}
+ if !show{return json.NewEncoder(os.Stdout).Encode(struct{Name,Link string}{ca.Name,link})}
  return tui.ShowLink(ca.Name,link)
 }
 func setupLink(name string,pause bool)error{
@@ -217,10 +222,27 @@ func reopenMenu(e error)error{
  path:="/usr/local/sbin/echoguard"
  return syscall.Exec(path,[]string{path},os.Environ())
 }
+func joinConfirmed()error{
+ if e:=root();e!=nil{return e}
+ var req struct{Link string;Exit bool}
+ if e:=json.NewDecoder(io.LimitReader(os.Stdin,131072)).Decode(&req);e!=nil{return e}
+ c,e:=config.DecodeJoin(req.Link);if e!=nil{return e}
+ c.Exit=c.Exit&&req.Exit
+ if e=lockEdit(func()error{if e:=checkPairConflicts(c);e!=nil{return e};return config.Write(dir,c,true)});e!=nil{return e}
+ fmt.Println("Joined",c.Name,"— daemon will apply the config");return nil
+}
+func setExitNoninteractive(name,value string)error{
+ if value!="yes"&&value!="no"{return errors.New("invalid exit selection")}
+ return lockEdit(func()error{c,e:=read(name);if e!=nil{return e};c.Exit=value=="yes";return config.Write(dir,c,false)})
+}
 func run(a []string)error{
  if len(a)==0{return reopenMenu(tui.Run(dir,runtimeDir,version))}
  switch a[0]{
  case "__create":return add(a[1:])
+ case "__defaults":if e:=root();e!=nil{return e};d,e:=wizardDefaults();if e!=nil{return e};return json.NewEncoder(os.Stdout).Encode(d)
+ case "__save-create":var w tui.WizardResult;if e:=json.NewDecoder(io.LimitReader(os.Stdin,65536)).Decode(&w);e!=nil{return e};return saveWizard(w,false)
+ case "__join-confirmed":return joinConfirmed()
+ case "__set-exit":if len(a)!=3{return errors.New("invalid exit command")};return setExitNoninteractive(a[1],a[2])
  case "__update":return updateEchoGuard(false)
  case "update":return reopenMenu(updateEchoGuard(true))
  case "__setup-link":if len(a)!=2{return errors.New("tunnel name required")};return setupLink(a[1],true)

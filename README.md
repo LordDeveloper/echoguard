@@ -22,6 +22,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/LordDeveloper/echoguard/mast
 
 If a previous release lacks the Ubuntu 26.04 package, the installer may use its statically linked Ubuntu 24.04 EchoGuard binary only when the host already has tuctl; it does not install an older Tutu backend automatically.
 
+WireGuard configuration is staged in a mode-0600 temporary file under `/etc/wireguard` for compatibility with the Ubuntu WireGuard AppArmor profile, and removed after application. EchoGuard does not disable AppArmor or overwrite existing WireGuard configs.
+
 The optional kernel-specific checksum module is not prebuilt for all kernels. EchoGuard reports its availability; it does not modify NIC offloading or install DKMS.
 
 ## Create and join
@@ -31,6 +33,8 @@ Run `echoguard` as root. On A select **Create tunnel**. The wizard suggests a fr
 To get or refresh an invitation: **Tunnel management → select tunnel → SetUp Link** on A. The private link contains B's private key/PSK and is valid for 24 hours. Do not share it publicly. Offline expiry is not a distributed one-time-use guarantee.
 
 ## Status and updates
+
+Internal forms, Setup Link, service and port actions, and diagnostics remain inside the TUI; commands run without releasing the terminal. The external text editor still requires a terminal handoff, and a successful update reopens the installed binary.
 
 **Tunnel management → select tunnel → Status** displays the current status, actual daemon error, last recorded error and timestamp, endpoint details, last handshake, and byte counters. It refreshes automatically and can be scrolled. Running tunnels are green, waiting/stale/error/not-applied are red, and explicitly stopped tunnels are orange. Error history is retained in the root-owned state directory until tunnel deletion. The list shows runtime state, not just whether a config is enabled.
 

@@ -40,8 +40,8 @@ var actions=[]item{
  {"Back",nil},
 }
 type tick time.Time
-type returned struct{err error; update bool; deleted string}
-type Model struct{Cursor,Page,TunnelCursor,ActionCursor,Width,Height,StatusOffset,StatusBack int;Dir,Runtime,Version,Name string;States []engine.State;Err string; ConfirmTitle string; ConfirmArgs []string; ConfirmYes,Updated bool; PendingDeletes map[string]bool}
+type returned struct{err error; update bool; deleted,kind,output string}
+type Model struct{Cursor,Page,TunnelCursor,ActionCursor,Width,Height,StatusOffset,StatusBack int;Dir,Runtime,Version,Name string;States []engine.State;Err string; ConfirmTitle string; ConfirmArgs []string; ConfirmYes,Updated bool; PendingDeletes map[string]bool; Form *wizard; FormKind string; Link *linkView; Busy bool; OutputTitle,Output,SecretLink string; OutputOffset int; PortArgs []string}
 func refresh()tea.Cmd{return tea.Tick(time.Second,func(t time.Time)tea.Msg{return tick(t)})}
 func (m Model) Init()tea.Cmd{return refresh()}
 func (m *Model) reload(){
@@ -78,10 +78,10 @@ func runCommand(args []string)tea.Cmd{
 }
 func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
  switch v:=msg.(type){
- case tea.WindowSizeMsg:m.Width=v.Width;m.Height=v.Height;return m,nil
+ case tea.WindowSizeMsg:m.Width=v.Width;m.Height=v.Height;if m.Form!=nil{m.Form.width=v.Width;m.Form.height=v.Height};if m.Link!=nil{m.Link.width=v.Width;m.Link.height=v.Height};return m,nil
  case tick:m.reload();return m,refresh()
  case returned:
-  if v.update&&v.err==nil{m.Updated=true;return m,tea.Quit}
+  if v.update&&v.err==nil{m.Busy=false;m.Updated=true;return m,tea.Quit}
   if v.err!=nil{m.Err=v.err.Error()}else{
    m.Err=""
    if v.deleted!=""{
@@ -90,17 +90,31 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
     m.Page=1;m.Name="";m.ActionCursor=0;m.StatusOffset=0
    }
   }
-  m.reload();return m,nil
+  m.reload();return m.processReturned(v)
  case tea.KeyMsg:
   key:=v.String()
-  if key=="ctrl+c"{return m,tea.Quit}
+  if key=="ctrl+c"{if m.Busy{return m,nil};return m,tea.Quit}
+  if m.Busy{return m,nil}
+  if m.Form!=nil{
+   next,_:=m.Form.Update(v);w:=next.(wizard)
+   if w.cancelled||w.done{if w.cancelled{m.SecretLink=""};return m.finishForm(w)}
+   m.Form=&w;return m,nil
+  }
+  if m.Link!=nil{
+   if key=="esc"||key=="enter"||key=="q"{m.Link=nil;return m,nil}
+   next,_:=m.Link.Update(v);link:=next.(linkView);m.Link=&link;return m,nil
+  }
+  if m.OutputTitle!=""{
+   switch key{case "esc","enter","q","0":m.OutputTitle="";m.Output="";m.OutputOffset=0;m.Err="";case "up","k":m.OutputOffset--;case "down","j":m.OutputOffset++;case "pgup":m.OutputOffset-=m.statusLimit();case "pgdown":m.OutputOffset+=m.statusLimit()}
+   max:=len(m.outputLines())-m.statusLimit();if m.OutputOffset>max{m.OutputOffset=max};if m.OutputOffset<0{m.OutputOffset=0};return m,nil
+  }
   if m.ConfirmTitle!=""{
    switch key{
    case "esc":m.ConfirmTitle="";m.ConfirmArgs=nil;m.ConfirmYes=false
    case "left":m.ConfirmYes=false
    case "right":m.ConfirmYes=true
    case "tab":m.ConfirmYes=!m.ConfirmYes
-   case "enter":args:=m.ConfirmArgs;yes:=m.ConfirmYes;m.ConfirmTitle="";m.ConfirmArgs=nil;m.ConfirmYes=false;if yes{return m,runCommand(args)}
+   case "enter":args:=m.ConfirmArgs;yes:=m.ConfirmYes;m.ConfirmTitle="";m.ConfirmArgs=nil;m.ConfirmYes=false;if yes{return m.activate(args)}
    };return m,nil
   }
   if m.Page==3{
@@ -119,7 +133,7 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
     switch m.Page{
     case 0:
      if m.Cursor==2{m.Page=1;m.reload();return m,nil};if m.Cursor==4{m.Page=4;m.reload();return m,nil}
-     i:=items[m.Cursor];if i.args==nil{return m,tea.Quit};if i.args[0]=="__update"{m.ConfirmTitle="Update EchoGuard? The service will restart if a newer release is installed.";m.ConfirmArgs=i.args;m.ConfirmYes=false;return m,nil};return m,runCommand(i.args)
+     i:=items[m.Cursor];if i.args==nil{return m,tea.Quit};if i.args[0]=="__update"{m.ConfirmTitle="Update EchoGuard? The service will restart if a newer release is installed.";m.ConfirmArgs=i.args;m.ConfirmYes=false;return m,nil};return m.activate(i.args)
     case 1:
      m.Name=m.States[m.TunnelCursor].Name;m.Page=2;m.ActionCursor=0
     case 4:
@@ -133,7 +147,7 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
      case "Restart":m.ConfirmTitle="Restart tunnel "+m.Name+"?"
      }
      if m.ConfirmTitle!=""{m.ConfirmArgs=args;m.ConfirmYes=false;return m,nil}
-     return m,runCommand(args)
+     return m.activate(args)
     }
    default:
     if len(key)==1&&key[0]>='1'&&int(key[0]-'1')<n{*pos=int(key[0]-'1')}
@@ -143,6 +157,10 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
  return m,nil
 }
 func(m Model)View()string{
+ if m.Busy{var b strings.Builder;w:=contentWidth(m.Width);compactHeader(&b,w,"Working");b.WriteString(yellow.Render("Please wait…"));return b.String()}
+ if m.Form!=nil{return m.Form.View()}
+ if m.Link!=nil{return m.Link.View()}
+ if m.OutputTitle!=""{return m.outputView()}
  if m.Page==3{return m.statusView()}
  if m.ConfirmTitle!=""{return m.confirmView()}
  var b strings.Builder;w:=contentWidth(m.Width)

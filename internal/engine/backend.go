@@ -18,12 +18,32 @@ import(
  "github.com/LordDeveloper/echoguard/internal/config"
  "github.com/LordDeveloper/echoguard/internal/forward"
 )
-type Runner interface { Run(string,...string)(string,error) }
+type Runner interface { Run(string,...string)(string,error); SetWGConfig(string,[]byte)(string,error) }
 type Exec struct{}
+var ansiCSI=regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]")
+func cleanCommandError(s string)string{
+ s=strings.TrimSpace(ansiCSI.ReplaceAllString(s,""))
+ if i:=strings.Index(s,"\nUsage:");i>=0{s=strings.TrimSpace(s[:i])}
+ return s
+}
+// WireGuard's AppArmor profile on newer Ubuntu releases grants access to
+// /etc/wireguard, not arbitrary temporary paths. Keep generated config
+// root-only and remove it immediately after applying.
+func setWGConfigAt(r interface{Run(string,...string)(string,error)},dir,name string,data []byte)(string,error){
+ if e:=os.MkdirAll(dir,0700);e!=nil{return "",e}
+ f,e:=os.CreateTemp(dir,".echoguard-*.conf");if e!=nil{return "",e}
+ defer os.Remove(f.Name())
+ if _,e=f.Write(data);e!=nil{_ = f.Close();return "",e}
+ if e=f.Close();e!=nil{return "",e}
+ return r.Run("wg","setconf",name,f.Name())
+}
+func(r Exec) SetWGConfig(name string,data []byte)(string,error){
+ return setWGConfigAt(r,"/etc/wireguard",name,data)
+}
 func(Exec) Run(bin string,args ...string)(string,error){
  ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second);defer cancel()
  b,e:=exec.CommandContext(ctx,bin,args...).CombinedOutput()
- if e!=nil{return string(b),fmt.Errorf("%s %s: %w: %s",bin,strings.Join(args," "),e,strings.TrimSpace(string(b)))}
+ if e!=nil{return string(b),fmt.Errorf("%s %s: %w: %s",bin,strings.Join(args," "),e,cleanCommandError(string(b)))}
  return string(b),nil
 }
 type Instance struct {
@@ -106,7 +126,9 @@ func (i *Instance) ensureTutu()error{
   if hasUID&&hasTuple{return nil}
   if hasUID||hasTuple{return fmt.Errorf("existing Tutu peer conflicts with UID/endpoint; refusing to overwrite")}
  }
- return i.owned("tuctl",[]string{role+"-add","uid",uid,"address",c.Network.RemoteIP,"port",p},[]string{role+"-del","uid",uid})
+ undo:=[]string{role+"-del","uid",uid}
+ if role=="client"{undo=append(undo,"address",c.Network.RemoteIP)}
+ return i.owned("tuctl",[]string{role+"-add","uid",uid,"address",c.Network.RemoteIP,"port",p},undo)
 }
 func (i *Instance) setupRoute(r route)error {
  c:=i.C; mark:=fmt.Sprintf("0x%x",0xec000000|c.Tunnel.Port);table:=strconv.Itoa(400000+c.Tunnel.Port);dest:=c.Network.RemoteIP+"/32"
@@ -129,8 +151,8 @@ func (i *Instance) setupRoute(r route)error {
 var wgKeyAssignment = regexp.MustCompile(`(?i)(privatekey|publickey|presharedkey)[ \t]*=[^\r\n]*`)
 var wgKeyToken = regexp.MustCompile(`[A-Za-z0-9+/_-]{43}=?`)
 func safeWGError(c config.Config, output string, err error) string {
- message:=strings.TrimSpace(output)
- if message==""&&err!=nil{message=err.Error()}
+ message:=cleanCommandError(output)
+ if message==""&&err!=nil{message=cleanCommandError(err.Error())}
  for _,key:=range []string{c.Security.PrivateKey,c.Security.PeerPublicKey,c.Security.PSK}{
   if key==""{continue}
   message=strings.ReplaceAll(message,key,"[redacted]")
@@ -150,10 +172,8 @@ func (i *Instance) configureWG()error{
  fmt.Fprintf(&text,"[Interface]\nPrivateKey = %s\nListenPort = %d\nFwMark = %s\n[Peer]\nPublicKey = %s\nAllowedIPs = %s",c.Security.PrivateKey,c.Tunnel.Port,mark,c.Security.PeerPublicKey,strings.Join(config.PeerAllowedIPs(c),", "))
  text.WriteString("\n");if c.Security.PSK!=""{fmt.Fprintf(&text,"PresharedKey = %s\n",c.Security.PSK)}
  if c.Role=="client"{fmt.Fprintf(&text,"Endpoint = %s:%d\nPersistentKeepalive = %d\n",c.Network.RemoteIP,c.Tunnel.Port,c.Tunnel.Keepalive)}
- f,e:=os.CreateTemp("","echoguard-wg-");if e!=nil{return e};defer os.Remove(f.Name())
- if _,e=f.Write(text.Bytes());e!=nil{f.Close();return e};if e=f.Close();e!=nil{return e}
  // Never include config contents or keys in command arguments.
- if output,e:=i.R.Run("wg","setconf",c.Name,f.Name());e!=nil{return fmt.Errorf("wg setconf failed for %s: %s",c.Name,safeWGError(c,output,e))}
+ if output,e:=i.R.SetWGConfig(c.Name,text.Bytes());e!=nil{return fmt.Errorf("wg setconf failed for %s: %s",c.Name,safeWGError(c,output,e))}
  return nil
 }
 // setupExit installs a dedicated IPv4 SNAT table. It cannot override a separate

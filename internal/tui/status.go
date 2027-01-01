@@ -63,6 +63,7 @@ func statusTable(s engine.State,found bool,w int) []string{
  overview:=[]tableRow{{"Tunnel",s.Name,"117"},{"Status",statusLabel(s.Status),statusColor(s.Status)},{"Role",s.Role,""}}
  current:=s.Error;currentColor:="203";if current==""{current="None";currentColor="42"}
  last:=s.LastError;if last==""{last=s.Error};lastColor:="203";if last==""{last="None recorded";lastColor="245"}
+ if last==s.Error&&s.Error!=""{last="Same as current error";lastColor="245"}
  at:="—";if s.LastErrorAt>0{at=time.Unix(s.LastErrorAt,0).Format("2006-01-02 15:04:05 MST")}
  diagnostics:=[]tableRow{{"Current error",current,currentColor},{"Last error",last,lastColor},{"Recorded at",at,""}}
  connection:=[]tableRow{{"Local address",s.Local,""},{"Remote address",s.Remote,""},{"Public peer",s.Outer,""},{"UID",fmt.Sprint(s.UID),""},{"UDP port",fmt.Sprint(s.Port),""},{"MTU",fmt.Sprint(s.MTU),""},{"Port mappings",fmt.Sprint(s.Mappings),""}}

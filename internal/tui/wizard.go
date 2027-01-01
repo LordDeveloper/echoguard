@@ -124,9 +124,8 @@ func interfaceChoices()[]choice{
  for _,i:=range is{if i.Flags&net.FlagLoopback!=0||i.Flags&net.FlagPointToPoint!=0||i.Flags&net.FlagUp==0||!config.NameRE.MatchString(i.Name){continue};ips:=ipChoices(i.Name);if len(ips)==0{continue};var a []string;for _,p:=range ips{a=append(a,p.value)};out=append(out,choice{i.Name,i.Name+"  ("+strings.Join(a,", ")+")"})}
  return out
 }
-func CreateWizard(def config.Suggestions, hint func(string,string)string)(WizardResult,error){
- var r WizardResult
- devices:=interfaceChoices();if len(devices)==0{return r,errors.New("No active IPv4 interfaces found")}
+func newCreateWizard(def config.Suggestions, hint func(string,string)string)(wizard,error){
+ devices:=interfaceChoices();if len(devices)==0{return wizard{},errors.New("No active IPv4 interfaces found")}
  device:=devices[0].value;for _,i:=range devices{if i.value=="eth0"{device=i.value}}
  profiles:=[]choice{}
  for _,name:=range []string{"balanced","performance","low-resource","restricted","gaming","custom"}{p:=config.Profiles[name];profiles=append(profiles,choice{name,fmt.Sprintf("%-14s MTU %d · keepalive %ds",name,p.MTU,p.Keepalive)})}
@@ -153,7 +152,15 @@ func CreateWizard(def config.Suggestions, hint func(string,string)string)(Wizard
    p:=config.Profiles[w.values[8]];n:=p.MTU;if w.step==10{n=p.Keepalive};w.fields[w.step].hint=strconv.Itoa(n)
   }
  }
- v,e:=runWizard(m);if e!=nil{return r,e};if v[12]!="yes"{return r,ErrCancelled}
+ return m,nil
+}
+func CreateWizard(def config.Suggestions,hint func(string,string)string)(WizardResult,error){
+ m,e:=newCreateWizard(def,hint);if e!=nil{return WizardResult{},e}
+ v,e:=runWizard(m);if e!=nil{return WizardResult{},e};return resultFromWizard(v)
+}
+func resultFromWizard(v []string)(WizardResult,error){
+ var r WizardResult
+ if len(v)!=13||v[12]!="yes"{return r,ErrCancelled}
  r.Name,r.Remote,r.Interface,r.Local,r.RemoteInterface,r.Subnet,r.Profile=v[0],v[1],v[2],v[3],v[4],v[5],v[8]
  r.UID,_=strconv.Atoi(v[6]);r.Port,_=strconv.Atoi(v[7]);r.MTU,_=strconv.Atoi(v[9]);r.Keepalive,_=strconv.Atoi(v[10]);r.Exit=v[11]=="yes"
  return r,nil

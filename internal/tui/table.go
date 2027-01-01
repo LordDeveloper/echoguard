@@ -2,13 +2,16 @@ package tui
 
 import (
  "strings"
+ "regexp"
 
  "github.com/charmbracelet/lipgloss"
 )
 
 type tableRow struct{label,value,color string}
 
+var ansiDisplay=regexp.MustCompile("(?:\x1b)?\\[[0-9;]*m")
 func cleanText(s string)string{
+ s=ansiDisplay.ReplaceAllString(s,"")
  return strings.Map(func(r rune)rune{
   if r=='\t'{return ' '}
   if r<32||r==127||(r>=0x80&&r<=0x9f){return -1}
