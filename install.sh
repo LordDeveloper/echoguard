@@ -13,9 +13,10 @@ command -v apt-get >/dev/null || { echo "This installer currently supports Debia
 case "${ID:-}:${VERSION_ID:-}" in
  ubuntu:22.04) distro=ubuntu22.04;;
  ubuntu:24.04) distro=ubuntu24.04;;
+ ubuntu:26.04) distro=ubuntu26.04;;
  debian:12) distro=debian12;;
  debian:13) distro=debian13;;
- *) echo "Unsupported distribution: ${ID:-unknown} ${VERSION_ID:-unknown}. Available: Ubuntu 22.04/24.04, Debian 12/13."; exit 1;;
+ *) echo "Unsupported distribution: ${ID:-unknown} ${VERSION_ID:-unknown}. Available: Ubuntu 22.04/24.04/26.04, Debian 12/13."; exit 1;;
 esac
 # Never compile on the target server.
 apt-get update
@@ -24,7 +25,19 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 name="echoguard-linux-$distro-$arch.tar.gz"
 if [[ "$VERSION" == latest ]];then base="https://github.com/$REPO/releases/latest/download";else base="https://github.com/$REPO/releases/download/$VERSION";fi
-curl -fLS --retry 3 "$base/$name" -o "$tmp/$name"
+# Prefer a native package. For 26.04, a previous release can supply the
+# statically linked EchoGuard binary if the host already has its own Tutu.
+# Do not install an older native Tutu binary on the newer OS automatically.
+if http="$(curl -fLS --retry 3 -w '%{http_code}' "$base/$name" -o "$tmp/$name")"; then
+ :
+elif [[ "$http" == 404 && "$distro" == ubuntu26.04 ]] && command -v tuctl >/dev/null; then
+ echo "Native Ubuntu 26.04 package not in this release yet. Using the Ubuntu 24.04 EchoGuard bundle with your existing tuctl (compatibility mode)." >&2
+ name="echoguard-linux-ubuntu24.04-$arch.tar.gz"
+ curl -fLS --retry 3 "$base/$name" -o "$tmp/$name"
+else
+ echo "Release asset unavailable ($http): $name. Check the release status." >&2
+ exit 1
+fi
 curl -fLS --retry 3 "$base/$name.sha256" -o "$tmp/$name.sha256"
 (cd "$tmp";sha256sum --strict -c "$name.sha256")
 mkdir "$tmp/bundle"

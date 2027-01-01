@@ -29,6 +29,7 @@ jobs:
         distro:
           - { name: ubuntu22.04, image: 'ubuntu:22.04' }
           - { name: ubuntu24.04, image: 'ubuntu:24.04' }
+          - { name: ubuntu26.04, image: 'ubuntu:26.04' }
           - { name: debian12, image: 'debian:12' }
           - { name: debian13, image: 'debian:13' }
         arch: [amd64, arm64]
@@ -102,8 +103,8 @@ jobs:
           VERSION: ${{ needs.version.outputs.tag }}
         run: |
           set -euo pipefail
-          test "$(find dist -maxdepth 1 -name '*.tar.gz' | wc -l)" -eq 8
-          test "$(find dist -maxdepth 1 -name '*.sha256' | wc -l)" -eq 8
+          test "$(find dist -maxdepth 1 -name '*.tar.gz' | wc -l)" -eq 10
+          test "$(find dist -maxdepth 1 -name '*.sha256' | wc -l)" -eq 10
           for checksum in dist/*.sha256; do (cd dist && sha256sum --strict -c "$(basename "$checksum")"); done
           if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $VERSION already exists; refusing to replace assets."
@@ -118,4 +119,4 @@ jobs:
             tagsha="$(printf '%s\n' "$refs" | awk -v ref="refs/tags/$VERSION" '$2 == ref { print $1 }')"
           fi
           if [[ -n "$tagsha" && "$tagsha" != "$GITHUB_SHA" ]]; then echo "Tag commit mismatch: $tagsha != $GITHUB_SHA"; exit 1; fi
-          gh release create "$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --notes "Development preview; verify network behavior before production use. Native Tutu and EchoGuard bundles for Ubuntu 22.04/24.04 and Debian 12/13 on AMD64 and ARM64."
+          gh release create "$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --notes "Development preview; verify network behavior before production use. Native Tutu and EchoGuard bundles for Ubuntu 22.04/24.04/26.04 and Debian 12/13 on AMD64 and ARM64."

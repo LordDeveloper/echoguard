@@ -13,12 +13,14 @@ go test ./...
 go build -o echoguard ./cmd/echoguard
 ```
 
-GitHub Actions runs tests on branch pushes and builds native release bundles on version tags or a change to `VERSION`. Ubuntu 22.04/24.04 and Debian 12/13 each have AMD64/ARM64 packages. The release job creates the tag and uploads all eight archives plus SHA256 files after the build matrix succeeds. Existing tuctl is not overwritten. No target-side compiler is required.
+GitHub Actions runs tests on branch pushes and builds native release bundles on version tags or a change to `VERSION`. Ubuntu 22.04/24.04/26.04 and Debian 12/13 each have AMD64/ARM64 packages. The release job creates the tag and uploads all ten archives plus SHA256 files after the build matrix succeeds. Existing tuctl is not overwritten. No target-side compiler is required.
 
 After a release is published:
 ```sh
 bash <(curl -fsSL https://raw.githubusercontent.com/LordDeveloper/echoguard/master/install.sh)
 ```
+
+If a previous release lacks the Ubuntu 26.04 package, the installer may use its statically linked Ubuntu 24.04 EchoGuard binary only when the host already has tuctl; it does not install an older Tutu backend automatically.
 
 The optional kernel-specific checksum module is not prebuilt for all kernels. EchoGuard reports its availability; it does not modify NIC offloading or install DKMS.
 
