@@ -2,21 +2,21 @@
 set -euo pipefail
 umask 077
 REPO=LordDeveloper/echoguard
-VERSION="${ECHOGUARD_VERSION:-latest}"
+RELEASE_VERSION="${ECHOGUARD_VERSION:-latest}"
 [[ $EUID -eq 0 ]] || { echo "Run as root"; exit 1; }
 case "$(uname -m)" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; *) echo "Unsupported CPU"; exit 1;; esac
-[[ "$VERSION" == latest || "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || { echo "Invalid version"; exit 1; }
+[[ "$RELEASE_VERSION" == latest || "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || { echo "Invalid version"; exit 1; }
 command -v systemctl >/dev/null || { echo "systemd required";exit 1; }
 command -v apt-get >/dev/null || { echo "This installer currently supports Debian/Ubuntu with apt.";exit 1; }
 [[ -r /etc/os-release ]] || { echo "Missing distribution information"; exit 1; }
-. /etc/os-release
-case "${ID:-}:${VERSION_ID:-}" in
+read -r os_id os_version_id < <(. /etc/os-release; printf '%s %s\n' "${ID:-unknown}" "${VERSION_ID:-unknown}")
+case "$os_id:$os_version_id" in
  ubuntu:22.04) distro=ubuntu22.04;;
  ubuntu:24.04) distro=ubuntu24.04;;
  ubuntu:26.04) distro=ubuntu26.04;;
  debian:12) distro=debian12;;
  debian:13) distro=debian13;;
- *) echo "Unsupported distribution: ${ID:-unknown} ${VERSION_ID:-unknown}. Available: Ubuntu 22.04/24.04/26.04, Debian 12/13."; exit 1;;
+ *) echo "Unsupported distribution: $os_id $os_version_id. Available: Ubuntu 22.04/24.04/26.04, Debian 12/13."; exit 1;;
 esac
 # Never compile on the target server.
 apt-get update
@@ -24,7 +24,7 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-cer
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 name="echoguard-linux-$distro-$arch.tar.gz"
-if [[ "$VERSION" == latest ]];then base="https://github.com/$REPO/releases/latest/download";else base="https://github.com/$REPO/releases/download/$VERSION";fi
+if [[ "$RELEASE_VERSION" == latest ]];then base="https://github.com/$REPO/releases/latest/download";else base="https://github.com/$REPO/releases/download/$RELEASE_VERSION";fi
 # Prefer a native package. For 26.04, a previous release can supply the
 # statically linked EchoGuard binary if the host already has its own Tutu.
 # Do not install an older native Tutu binary on the newer OS automatically.
