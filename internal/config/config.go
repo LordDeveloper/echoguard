@@ -145,7 +145,7 @@ func Pair(a Config) (Config,Config,error) {
 type invitation struct { Version int `json:"version"`; Expires int64 `json:"expires"`; Config Config `json:"config"` }
 func JoinLink(c Config) (string,error) {
  if c.Role!="server"{return "",errors.New("invalid join role")}
- b,e:=json.Marshal(invitation{1,time.Now().Add(24*time.Hour).Unix(),c});return "echoguard://join/"+base64.RawURLEncoding.EncodeToString(b),e
+ b,e:=json.Marshal(invitation{1,time.Now().Add(24*time.Hour).Unix(),c});return "echoguard://"+base64.RawURLEncoding.EncodeToString(b),e
 }
 func DecodeJoin(s string)(Config,error){return decodeJoin(s,true)}
 // Only use this for refreshing a root-owned local invitation, never for incoming joins.
@@ -171,8 +171,11 @@ func PeerAllowedIPs(c Config) []string {
 }
 func decodeJoin(s string,checkExpiry bool)(Config,error){
  var i invitation
- if len(s)>65536||!strings.HasPrefix(s,"echoguard://join/"){return i.Config,errors.New("invalid join link")}
- b,e:=base64.RawURLEncoding.DecodeString(strings.TrimPrefix(s,"echoguard://join/"));if e!=nil{return i.Config,e}
+ s=strings.Join(strings.Fields(s),"")
+ if len(s)>65536||!strings.HasPrefix(s,"echoguard://"){return i.Config,errors.New("invalid join link")}
+ payload:=strings.TrimPrefix(s,"echoguard://")
+ payload=strings.TrimPrefix(payload,"join/") // legacy links
+ b,e:=base64.RawURLEncoding.DecodeString(payload);if e!=nil{return i.Config,e}
  d:=json.NewDecoder(bytes.NewReader(b));d.DisallowUnknownFields();if e=d.Decode(&i);e!=nil{return i.Config,e}
  if i.Version!=1||(checkExpiry&&i.Expires<time.Now().Unix())||i.Config.Role!="server"{return i.Config,errors.New("expired or unsupported invitation")}
  return i.Config,Validate(i.Config)

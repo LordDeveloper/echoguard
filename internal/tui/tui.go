@@ -10,7 +10,6 @@ import(
  "time"
 
  tea "github.com/charmbracelet/bubbletea"
- "github.com/charmbracelet/lipgloss"
  "github.com/LordDeveloper/echoguard/internal/config"
  "github.com/LordDeveloper/echoguard/internal/engine"
 )
@@ -38,7 +37,7 @@ var actions=[]item{
 }
 type tick time.Time
 type returned struct{err error}
-type Model struct{Cursor,Page,TunnelCursor,ActionCursor int;Dir,Runtime,Version,Name string;States []engine.State;Err string}
+type Model struct{Cursor,Page,TunnelCursor,ActionCursor,Width,Height int;Dir,Runtime,Version,Name string;States []engine.State;Err string}
 func refresh()tea.Cmd{return tea.Tick(time.Second,func(t time.Time)tea.Msg{return tick(t)})}
 func (m Model) Init()tea.Cmd{return refresh()}
 func (m *Model) reload(){
@@ -60,6 +59,7 @@ func runCommand(args []string)tea.Cmd{
 }
 func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
  switch v:=msg.(type){
+ case tea.WindowSizeMsg:m.Width=v.Width;m.Height=v.Height;return m,nil
  case tick:m.reload();return m,refresh()
  case returned:if v.err!=nil{m.Err=v.err.Error()}else{m.Err=""};m.reload();return m,nil
  case tea.KeyMsg:
@@ -91,38 +91,29 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
  }
  return m,nil
 }
-var cyan=lipgloss.NewStyle().Foreground(lipgloss.Color("117")).Bold(true)
-var green=lipgloss.NewStyle().Foreground(lipgloss.Color("35"))
-var yellow=lipgloss.NewStyle().Foreground(lipgloss.Color("185"))
-var grey=lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
-var red=lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
-var selected=lipgloss.NewStyle().Background(lipgloss.Color("35")).Foreground(lipgloss.Color("16"))
-func menuLine(b *strings.Builder,label string,active bool){
- if active{b.WriteString(selected.Render("❯ "+label)+"\n")}else{b.WriteString(cyan.Render("  "+label)+"\n")}
-}
 func(m Model)View()string{
  var b strings.Builder
- b.WriteString(cyan.Render("███████╗ ██████╗██╗  ██╗ ██████╗\n██╔════╝██╔════╝██║  ██║██╔═══██╗\n█████╗  ██║     ███████║██║   ██║\n██║     ██║     ██║  ██║██║   ██║\n███████╗╚██████╗██║  ██║╚██████╔╝\n╚══════╝ ╚═════╝╚═╝  ╚═╝ ╚═════╝\nG U A R D")+"\n")
- b.WriteString(grey.Render("Kernel-based ICMP tunnel manager")+"\n"+yellow.Render(strings.Repeat("═",62))+"\n")
+ w:=contentWidth(m.Width)
+ top(&b,w)
  fmt.Fprintf(&b,"Version:       %s\nGitHub:        LordDeveloper/echoguard\n",green.Render(m.Version))
  status:="Unavailable";if _,e:=engine.ReadStatus(m.Runtime);e==nil{status="Running"}
  fmt.Fprintf(&b,"Daemon:        %s\n",status)
  live:=0;for _,s:=range m.States{if s.Status=="running"{live++}}
  fmt.Fprintf(&b,"Active tunnels: %d / %d\n",live,len(m.States))
- b.WriteString(yellow.Render(strings.Repeat("═",62))+"\n")
+ b.WriteString(rule(w)+"\n")
  switch m.Page{
  case 0:
-  for n,i:=range items{num:=fmt.Sprint(n+1);if n==len(items)-1{num="0"};menuLine(&b,num+") "+i.label,n==m.Cursor)}
+  start,end:=window(len(items),m.Cursor,m.Height-15);if m.Height==0{end=len(items)};for n:=start;n<end;n++{i:=items[n];num:=fmt.Sprint(n+1);if n==len(items)-1{num="0"};menuLine(&b,num+") "+i.label,n==m.Cursor,n,w)}
  case 1:
   b.WriteString("Tunnel list — select a tunnel\n")
   if len(m.States)==0{b.WriteString(grey.Render("No tunnels configured")+"\n")}
-  for n,s:=range m.States{menuLine(&b,fmt.Sprintf("%-15s %-12s %s → %s",s.Name,s.Status,s.Local,s.Remote),n==m.TunnelCursor)}
+  start,end:=window(len(m.States),m.TunnelCursor,m.Height-16);if m.Height==0{end=len(m.States)};for n:=start;n<end;n++{s:=m.States[n];menuLine(&b,fmt.Sprintf("%-15s %-12s %s → %s",s.Name,s.Status,s.Local,s.Remote),n==m.TunnelCursor,n,w)}
  case 2:
   fmt.Fprintf(&b,"Tunnel: %s  |  Interface: %s\n",m.Name,m.Name)
-  for n,i:=range actions{menuLine(&b,fmt.Sprintf("%d) %s",n+1,i.label),n==m.ActionCursor)}
+  start,end:=window(len(actions),m.ActionCursor,m.Height-16);if m.Height==0{end=len(actions)};for n:=start;n<end;n++{i:=actions[n];menuLine(&b,fmt.Sprintf("%d) %s",n+1,i.label),n==m.ActionCursor,n,w)}
  }
  if m.Err!=""{b.WriteString(red.Render(m.Err)+"\n")}
  b.WriteString("\n"+grey.Render("↑/↓ Move   Enter Select   Esc Back/Exit")+"\n")
  return b.String()
 }
-func Run(dir,runtime,version string)error{m:=Model{Dir:dir,Runtime:runtime,Version:version};m.reload();_,e:=tea.NewProgram(m).Run();return e}
+func Run(dir,runtime,version string)error{m:=Model{Dir:dir,Runtime:runtime,Version:version};m.reload();_,e:=tea.NewProgram(m,tea.WithAltScreen()).Run();return e}

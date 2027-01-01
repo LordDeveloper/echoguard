@@ -71,24 +71,11 @@ func add(args []string)error{
  if len(args)!=0{return errors.New("use the interactive Create tunnel wizard")}
  if e:=root();e!=nil{return e}
  def,e:=wizardDefaults();if e!=nil{return e}
- name:=ask("Tunnel name (also interface)",def.Name)
- remote:=ask("B public IPv4","");iface:=ask("A physical device","eth0")
- local:=ask("A public IPv4",localIPHint(remote,iface))
- remoteIface:=ask("B physical device","eth0")
- defaultSubnet:=netip.MustParsePrefix(def.LocalAddr).Masked().String()
- subnet:=ask("Tunnel subnet (IPv4 /30 or /31)",defaultSubnet)
- a,b,e:=config.SubnetPair(subnet);if e!=nil{return e}
- fmt.Fprintf(os.Stderr,"Tunnel addresses: A %s  B %s\n",a,b)
- uid,e:=strconv.Atoi(ask("UID",strconv.Itoa(def.UID)));if e!=nil{return e}
- port,e:=strconv.Atoi(ask("UDP port",strconv.Itoa(def.Port)));if e!=nil{return e}
- profile:=ask("Profile","balanced");pf,ok:=config.Profiles[profile];if !ok{return errors.New("unknown profile")}
- mtu,e:=strconv.Atoi(ask("MTU",strconv.Itoa(pf.MTU)));if e!=nil{return e}
- keepalive,e:=strconv.Atoi(ask("Keepalive",strconv.Itoa(pf.Keepalive)));if e!=nil{return e}
- exit:=strings.ToLower(ask("Enable Internet exit on B (SNAT + global IPv4 forwarding; yes/no)","yes"))
- if exit!="yes"&&exit!="no"{return errors.New("answer yes or no")}
- ca,cb,e:=config.Pair(config.Config{Name:name,Enabled:true,Network:config.Network{Interface:iface,LocalIP:local,RemoteIP:remote},Tunnel:config.Tunnel{LocalAddr:a,RemoteAddr:b,UID:uid,Port:port,MTU:mtu,Keepalive:keepalive},Profile:profile})
+ w,e:=tui.CreateWizard(def,localIPHint);if errors.Is(e,tui.ErrCancelled){return nil};if e!=nil{return e}
+ a,b,e:=config.SubnetPair(w.Subnet);if e!=nil{return e}
+ ca,cb,e:=config.Pair(config.Config{Name:w.Name,Enabled:true,Network:config.Network{Interface:w.Interface,LocalIP:w.Local,RemoteIP:w.Remote},Tunnel:config.Tunnel{LocalAddr:a,RemoteAddr:b,UID:w.UID,Port:w.Port,MTU:w.MTU,Keepalive:w.Keepalive},Profile:w.Profile})
  if e!=nil{return e}
- cb.Network.Interface=remoteIface;cb.Exit=exit=="yes";if e=config.Validate(cb);e!=nil{return e}
+ cb.Network.Interface=w.RemoteInterface;cb.Exit=w.Exit;if e=config.Validate(cb);e!=nil{return e}
  link,e:=config.JoinLink(cb);if e!=nil{return e}
  e=lockEdit(func()error{
   path,e:=namePath(ca.Name);if e!=nil{return e};if _,e=os.Lstat(path);!os.IsNotExist(e){return errors.New("tunnel config already exists or is inaccessible")}
@@ -98,9 +85,7 @@ func add(args []string)error{
   if e=config.Write(dir,ca,true);e!=nil{_ = os.Remove(invitation);return e};return nil
  })
  if e!=nil{return e}
- fmt.Printf("Configured %s. Apply is asynchronous. On B select Join tunnel and paste the private invitation (valid 24h):\n%s\n",ca.Name,link)
- ask("Press Enter to return","")
- return nil
+ return tui.ShowLink(ca.Name,link)
 }
 func setupLink(name string,pause bool)error{
  var link string
@@ -110,13 +95,12 @@ func setupLink(name string,pause bool)error{
   b,e:=os.ReadFile(p);if e!=nil{return e};link,e=config.RefreshJoin(strings.TrimSpace(string(b)),a);if e!=nil{return e}
   return config.Atomic(p,[]byte(link+"\n"),false)
  })
- if e!=nil{return e};fmt.Println(link);fmt.Println("Private invitation; valid for 24 hours. Do not share it publicly.")
- if pause{ask("Press Enter to return","")};return nil
+ if e!=nil{return e};if pause{return tui.ShowLink(name,link)};fmt.Println(link);fmt.Println("Private invitation; valid for 24 hours. Do not share it publicly.");return nil
 }
 func join(args []string)error{
  var link string
- if len(args)==0{link=ask("Paste private join link","")}else if len(args)==1&&args[0]=="--stdin"{b,e:=io.ReadAll(io.LimitReader(os.Stdin,65537));if e!=nil{return e};link=strings.TrimSpace(string(b))}else if len(args)==1{link=args[0]}else{return errors.New("usage: echoguard join [--stdin]")}
- c,e:=config.DecodeJoin(link);if e!=nil{return e};if c.Exit{if len(args)!=0{return errors.New("join with Internet exit requires interactive Join tunnel confirmation")};answer:=strings.ToLower(ask("Allow Internet exit (SNAT + global IPv4 forwarding; yes/no)","yes"));if answer!="yes"&&answer!="no"{return errors.New("answer yes or no")};c.Exit=answer=="yes"};if e=lockEdit(func()error{if e:=checkPairConflicts(c);e!=nil{return e};return config.Write(dir,c,true)});e!=nil{return e};fmt.Println("Joined",c.Name,"— daemon will apply the config");return nil
+ if len(args)==0{var e error;link,e=tui.PromptLink();if errors.Is(e,tui.ErrCancelled){return nil};if e!=nil{return e}}else if len(args)==1&&args[0]=="--stdin"{b,e:=io.ReadAll(io.LimitReader(os.Stdin,65537));if e!=nil{return e};link=strings.TrimSpace(string(b))}else if len(args)==1{link=args[0]}else{return errors.New("usage: echoguard join [--stdin]")}
+ c,e:=config.DecodeJoin(link);if e!=nil{return e};if c.Exit{if len(args)!=0{return errors.New("join with Internet exit requires interactive Join tunnel confirmation")};answer,e:=tui.ConfirmExit();if errors.Is(e,tui.ErrCancelled){return nil};if e!=nil{return e};c.Exit=answer};if e=lockEdit(func()error{if e:=checkPairConflicts(c);e!=nil{return e};return config.Write(dir,c,true)});e!=nil{return e};fmt.Println("Joined",c.Name,"— daemon will apply the config");return nil
 }
 func withName(args []string)(string,error){if len(args)==0{n:=ask("Tunnel name","");if n==""{return "",errors.New("name required")};return n,nil};if len(args)!=1{return "",errors.New("provide one tunnel name")};return args[0],nil}
 func tunnel(args []string)error{

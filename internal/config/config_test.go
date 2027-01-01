@@ -14,3 +14,5 @@ func TestSubnetPair(t *testing.T){
  }
  for _,s:=range []string{"1.2.3.1/30","10.0.0.0/24","2001:db8::/31","invalid"}{if _,_,e:=SubnetPair(s);e==nil{t.Fatalf("invalid subnet accepted: %s",s)}}
 }
+
+func TestShortAndLegacyJoinLinks(t *testing.T){_,b,e:=Pair(sample());if e!=nil{t.Fatal(e)};s,e:=JoinLink(b);if e!=nil||!strings.HasPrefix(s,"echoguard://")||strings.HasPrefix(s,"echoguard://join/"){t.Fatal("unexpected link format")};legacy:="echoguard://join/"+strings.TrimPrefix(s,"echoguard://");for _,link:=range []string{s,legacy}{c,e:=DecodeJoin(link);if e!=nil||c.Security!=b.Security{t.Fatal(e)}}}

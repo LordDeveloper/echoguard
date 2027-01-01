@@ -1,0 +1,170 @@
+package tui
+
+import (
+ "errors"
+ "fmt"
+ "net"
+ "net/netip"
+ "strconv"
+ "strings"
+
+ tea "github.com/charmbracelet/bubbletea"
+ "github.com/LordDeveloper/echoguard/internal/config"
+)
+
+type WizardResult struct {
+ Name, Remote, Interface, Local, RemoteInterface, Subnet, Profile string
+ UID, Port, MTU, Keepalive int
+ Exit bool
+}
+type choice struct { value, label string }
+type field struct { title, hint string; choices []choice; validate func(string) error }
+type wizard struct {
+ title string
+ fields []field
+ values []string
+ step, cursor, width, height int
+ input []rune
+ pos int
+ err string
+ done, cancelled bool
+ prepare func(*wizard)
+}
+var ErrCancelled = errors.New("cancelled")
+func (m wizard) Init() tea.Cmd { return nil }
+func (m *wizard) enterStep() {
+ if m.prepare != nil { m.prepare(m) }
+ f := m.fields[m.step]
+ m.input = []rune(m.values[m.step]); m.pos=len(m.input); m.cursor=0; m.err=""
+ v:=m.values[m.step]; if v=="" {v=f.hint}
+ for i,c:=range f.choices {if c.value==v {m.cursor=i;break}}
+}
+func (m wizard) Update(msg tea.Msg)(tea.Model,tea.Cmd){
+ switch v:=msg.(type){
+ case tea.WindowSizeMsg: m.width=v.Width;m.height=v.Height
+ case tea.KeyMsg:
+  f:=m.fields[m.step]
+  switch v.String(){
+  case "ctrl+c":m.cancelled=true;return m,tea.Quit
+  case "esc":
+   if m.step==0 {m.cancelled=true;return m,tea.Quit}
+   m.step--;m.enterStep()
+  case "enter":
+   val:=strings.TrimSpace(string(m.input))
+   if len(f.choices)>0 {val=f.choices[m.cursor].value} else if val=="" {val=f.hint}
+   if f.validate!=nil {if e:=f.validate(val);e!=nil{m.err=e.Error();return m,nil}}
+   old:=m.values[m.step];m.values[m.step]=val
+   if old!=val && m.title=="Create tunnel" {
+    if m.step==1||m.step==2 {m.values[3]=""}
+    if m.step==8 {m.values[9]="";m.values[10]=""}
+   }
+   if m.step==len(m.fields)-1 {m.done=true;return m,tea.Quit}
+   m.step++;m.enterStep()
+  default:
+   if len(f.choices)>0 {
+    switch v.String(){case "up","k":m.cursor=(m.cursor+len(f.choices)-1)%len(f.choices);case "down","j":m.cursor=(m.cursor+1)%len(f.choices)}
+   } else {
+    switch v.Type {
+    case tea.KeyLeft:if m.pos>0 {m.pos--}
+    case tea.KeyRight:if m.pos<len(m.input){m.pos++}
+    case tea.KeyHome,tea.KeyCtrlA:m.pos=0
+    case tea.KeyEnd,tea.KeyCtrlE:m.pos=len(m.input)
+    case tea.KeyBackspace:if m.pos>0{m.input=append(m.input[:m.pos-1],m.input[m.pos:]...);m.pos--}
+    case tea.KeyDelete:if m.pos<len(m.input){m.input=append(m.input[:m.pos],m.input[m.pos+1:]...)}
+    case tea.KeyCtrlU:m.input=nil;m.pos=0
+    case tea.KeyRunes,tea.KeySpace:
+     r:=v.Runes;if v.Type==tea.KeySpace{r=[]rune{' '}}
+     if len(m.input)+len(r)<=65536 {tail:=append([]rune(nil),m.input[m.pos:]...);m.input=append(append(m.input[:m.pos],r...),tail...);m.pos+=len(r)}
+    }
+   }
+  }
+ }
+ return m,nil
+}
+func (m wizard) View()string{
+ var b strings.Builder;w:=contentWidth(m.width)
+ top(&b,w)
+ b.WriteString(cyan.Render(fmt.Sprintf("%s   %d/%d",m.title,m.step+1,len(m.fields)))+"\n\n")
+ f:=m.fields[m.step];b.WriteString(f.title+"\n\n")
+ if len(f.choices)>0{
+  start,end:=window(len(f.choices),m.cursor,m.height-15);if m.height==0{end=len(f.choices)}
+  for i:=start;i<end;i++{menuLine(&b,f.choices[i].label,i==m.cursor,i,w)}
+ }else{
+  if f.hint!="" {b.WriteString(grey.Render("Default: "+f.hint)+"\n")}
+  start:=0;if m.pos>=w-4&&w>4{start=m.pos-w+5};end:=len(m.input);if w>4&&end>start+w-4{end=start+w-4}
+  b.WriteString(cyan.Render("  "+string(m.input[start:m.pos]))+selected.Render(" ")+cyan.Render(string(m.input[m.pos:end]))+"\n")
+ }
+ if m.err!=""{b.WriteString("\n"+red.Render(m.err)+"\n")}
+ b.WriteString("\n"+grey.Render("↑/↓ Select   Enter Continue   Esc Back   Ctrl+C Cancel"))
+ return b.String()
+}
+func runWizard(m wizard)([]string,error){
+ m.values=make([]string,len(m.fields));m.enterStep()
+ out,e:=tea.NewProgram(m,tea.WithAltScreen()).Run();if e!=nil{return nil,e}
+ result:=out.(wizard);if !result.done||result.cancelled{return nil,ErrCancelled};return result.values,nil
+}
+func validIP(s string)error{if !config.IPv4(s){return errors.New("Enter a valid IPv4 address")};return nil}
+func validName(s string)error{if !config.NameRE.MatchString(s)||s=="lo"||s=="config"{return errors.New("Use 1–15 letters, digits, underscores or hyphens; start with a letter")};return nil}
+func number(min,max int)func(string)error{return func(s string)error{n,e:=strconv.Atoi(s);if e!=nil||n<min||n>max{return fmt.Errorf("Enter a number from %d to %d",min,max)};return nil}}
+func ipChoices(iface string)[]choice{
+ i,e:=net.InterfaceByName(iface);if e!=nil{return nil};as,e:=i.Addrs();if e!=nil{return nil};var out []choice
+ for _,a:=range as {p,e:=netip.ParsePrefix(a.String());if e==nil&&config.IPv4(p.Addr().String()){s:=p.Addr().String();out=append(out,choice{s,s})}}
+ return out
+}
+func interfaceChoices()[]choice{
+ is,_:=net.Interfaces();var out []choice
+ for _,i:=range is{if i.Flags&net.FlagLoopback!=0||i.Flags&net.FlagPointToPoint!=0||i.Flags&net.FlagUp==0||!config.NameRE.MatchString(i.Name){continue};ips:=ipChoices(i.Name);if len(ips)==0{continue};var a []string;for _,p:=range ips{a=append(a,p.value)};out=append(out,choice{i.Name,i.Name+"  ("+strings.Join(a,", ")+")"})}
+ return out
+}
+func CreateWizard(def config.Suggestions, hint func(string,string)string)(WizardResult,error){
+ var r WizardResult
+ devices:=interfaceChoices();if len(devices)==0{return r,errors.New("No active IPv4 interfaces found")}
+ device:=devices[0].value;for _,i:=range devices{if i.value=="eth0"{device=i.value}}
+ profiles:=[]choice{}
+ for _,name:=range []string{"balanced","performance","low-resource","restricted","gaming","custom"}{p:=config.Profiles[name];profiles=append(profiles,choice{name,fmt.Sprintf("%-14s MTU %d · keepalive %ds",name,p.MTU,p.Keepalive)})}
+ m:=wizard{title:"Create tunnel",fields:[]field{
+  {title:"Tunnel name (also interface)",hint:def.Name,validate:validName},
+  {title:"Server B public IPv4",validate:validIP},
+  {title:"Server A physical interface",hint:device,choices:devices},
+  {title:"Server A source IPv4",validate:validIP},
+  {title:"Server B physical interface",hint:"eth0",validate:validName},
+  {title:"Tunnel subnet (IPv4 /30 or /31)",hint:netip.MustParsePrefix(def.LocalAddr).Masked().String(),validate:func(s string)error{_,_,e:=config.SubnetPair(s);return e}},
+  {title:"ICMP UID",hint:strconv.Itoa(def.UID),validate:number(1,255)},
+  {title:"WireGuard UDP port",hint:strconv.Itoa(def.Port),validate:number(1,65535)},
+  {title:"Optimization profile",hint:"balanced",choices:profiles},
+  {title:"Tunnel MTU",validate:number(128,1420)},
+  {title:"Persistent keepalive (seconds)",validate:number(0,65535)},
+  {title:"Internet exit on B (SNAT + IPv4 forwarding)",hint:"yes",choices:[]choice{{"yes","Enabled"},{"no","Disabled"}}},
+  {title:"Apply configuration?",hint:"yes",choices:[]choice{{"yes","Create tunnel"},{"no","Cancel"}}},
+ }}
+ m.prepare=func(w *wizard){
+  switch w.step{
+  case 3:
+   f:=&w.fields[3];f.choices=ipChoices(w.values[2]);f.hint=hint(w.values[1],w.values[2]);if len(f.choices)>0&&f.hint==""{f.hint=f.choices[0].value}
+  case 9,10:
+   p:=config.Profiles[w.values[8]];n:=p.MTU;if w.step==10{n=p.Keepalive};w.fields[w.step].hint=strconv.Itoa(n)
+  }
+ }
+ v,e:=runWizard(m);if e!=nil{return r,e};if v[12]!="yes"{return r,ErrCancelled}
+ r.Name,r.Remote,r.Interface,r.Local,r.RemoteInterface,r.Subnet,r.Profile=v[0],v[1],v[2],v[3],v[4],v[5],v[8]
+ r.UID,_=strconv.Atoi(v[6]);r.Port,_=strconv.Atoi(v[7]);r.MTU,_=strconv.Atoi(v[9]);r.Keepalive,_=strconv.Atoi(v[10]);r.Exit=v[11]=="yes"
+ return r,nil
+}
+func PromptLink()(string,error){
+ v,e:=runWizard(wizard{title:"Join tunnel",fields:[]field{{title:"Paste private EchoGuard invitation",validate:func(s string)error{_,e:=config.DecodeJoin(s);return e}}}});if e!=nil{return "",e};return v[0],nil
+}
+func ConfirmExit()(bool,error){
+ v,e:=runWizard(wizard{title:"Join tunnel",fields:[]field{{title:"Allow Internet exit (SNAT + IPv4 forwarding)?",hint:"yes",choices:[]choice{{"yes","Enabled"},{"no","Disabled"}}}}});if e!=nil{return false,e};return v[0]=="yes",nil
+}
+type linkView struct{ name,link string; width,height,offset int }
+func (m linkView) Init()tea.Cmd{return nil}
+func (m linkView) Update(msg tea.Msg)(tea.Model,tea.Cmd){
+ switch v:=msg.(type){case tea.WindowSizeMsg:m.width=v.Width;m.height=v.Height;case tea.KeyMsg:switch v.String(){case "esc","enter","q","ctrl+c":return m,tea.Quit;case "down":w:=contentWidth(m.width);if w>0&&m.offset<(len(m.link)-1)/w{m.offset++};case "up":if m.offset>0{m.offset--}}};return m,nil
+}
+func (m linkView) View()string{
+ var b strings.Builder;w:=contentWidth(m.width);top(&b,w);b.WriteString(cyan.Render("SetUp Link — "+m.name)+"\n"+yellow.Render("Private invitation • valid for 24 hours")+"\nPaste on server B in Join tunnel.\n\n")
+ if w<1{w=1};var lines []string;for i:=0;i<len(m.link);i+=w{end:=i+w;if end>len(m.link){end=len(m.link)};lines=append(lines,m.link[i:end])}
+ limit:=m.height-15;if limit<1{limit=1};start:=m.offset;if start>len(lines)-1{start=len(lines)-1};if start<0{start=0};end:=start+limit;if end>len(lines){end=len(lines)}
+ b.WriteString(strings.Join(lines[start:end],"\n")+"\n\n"+grey.Render("↑/↓ Scroll   Enter / Esc Return"));return b.String()
+}
+func ShowLink(name,link string)error{_,e:=tea.NewProgram(linkView{name:name,link:link},tea.WithAltScreen()).Run();return e}
