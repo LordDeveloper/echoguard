@@ -2,6 +2,7 @@ package main
 
 import(
  "bufio"
+ "bytes"
  "context"
  "encoding/json"
  "errors"
@@ -28,9 +29,9 @@ var dir=config.Dir
 var runtimeDir="/run/echoguard"
 var input=bufio.NewReader(os.Stdin)
 func ask(label,def string)string{
- fmt.Fprintf(os.Stderr,"%s [%s]: ",label,def);s,e:=input.ReadString('\n');if e!=nil&&len(s)==0{return def};s=strings.TrimSpace(s);if s==""{return def};return s
+ if def==""{fmt.Fprintf(os.Stderr,"%s: ",label)}else{fmt.Fprintf(os.Stderr,"%s [%s]: ",label,def)};s,e:=input.ReadString('\n');if e!=nil&&len(s)==0{return def};s=strings.TrimSpace(s);if s==""{return def};return s
 }
-func confirm(label string)bool{answer:=strings.ToLower(ask(label+" (y/N)","N"));return answer=="y"||answer=="yes"}
+func confirm(label string)bool{answer:=strings.ToLower(ask(label+" (y/N)",""));return answer=="y"||answer=="yes"}
 func namePath(name string)(string,error){if !config.NameRE.MatchString(name)||name=="config"{return "",errors.New("invalid tunnel name")};return filepath.Join(dir,name+".yaml"),nil}
 func read(name string)(config.Config,error){p,e:=namePath(name);if e!=nil{return config.Config{},e};return config.Read(p)}
 func root()error{if os.Geteuid()!=0{return errors.New("run this command as root")};return nil}
@@ -105,15 +106,21 @@ func join(args []string)error{
 }
 func withName(args []string)(string,error){if len(args)==0{n:=ask("Tunnel name","");if n==""{return "",errors.New("name required")};return n,nil};if len(args)!=1{return "",errors.New("provide one tunnel name")};return args[0],nil}
 func tunnel(args []string)error{
- if len(args)==0{return errors.New("tunnel list|status|start|stop|restart|delete|edit|join-link|diagnose|exit")}
+ if len(args)==0{return errors.New("tunnel list|status|start|stop|restart|delete|edit|format|join-link|diagnose|exit")}
  cmd:=args[0];args=args[1:]
  switch cmd{
  case "list":return show(false)
- case "status","start","stop","restart","edit","delete","join-link","diagnose","exit":
+ case "status","start","stop","restart","edit","format","delete","join-link","diagnose","exit":
   if cmd=="delete"&&len(args)==2&&args[1]=="--yes"{p,e:=namePath(args[0]);if e!=nil{return e};return lockEdit(func()error{if e=os.Remove(p);e!=nil{return e};_ = os.Remove(filepath.Join(dir,"state",args[0]+".join"));_ = os.Remove(filepath.Join(dir,"state",args[0]+".error.json"));return nil})}
   name,e:=withName(args);if e!=nil{return e};p,e:=namePath(name);if e!=nil{return e}
   switch cmd{
   case "status":return tunnelStatus(name)
+  case "format":return lockEdit(func()error{
+   c,e:=read(name);if e!=nil{return e};b,e:=config.Format(c);if e!=nil{return e};old,e:=os.ReadFile(p);if e!=nil{return e}
+   if bytes.Equal(old,b){fmt.Println("Configuration already formatted.");return nil}
+   if e=config.Atomic(p,b,false);e!=nil{return e}
+   fmt.Println("Configuration formatted. The daemon will reapply this tunnel.");return nil
+  })
   case "join-link":return setupLink(name,false)
   case "exit":return lockEdit(func()error{c,e:=read(name);if e!=nil{return e};def:="yes";if c.Exit{def="no"};answer:=strings.ToLower(ask("Enable Internet exit (SNAT + global IPv4 forwarding; yes/no)",def));if answer!="yes"&&answer!="no"{return errors.New("answer yes or no")};c.Exit=answer=="yes";return config.Write(dir,c,false)})
   case "diagnose":return diagnose(name)
@@ -172,13 +179,17 @@ func updateEchoGuard(interactive bool)error{
  download.Stdout=os.Stdout;download.Stderr=os.Stderr
  if e=download.Run();e!=nil{return fmt.Errorf("download installer: %w",e)}
  cmd:=exec.Command("bash",installer)
- for _,v:=range os.Environ(){if !strings.HasPrefix(v,"ECHOGUARD_VERSION=")&&!strings.HasPrefix(v,"ECHOGUARD_UPDATE_FROM="){cmd.Env=append(cmd.Env,v)}}
- cmd.Env=append(cmd.Env,"ECHOGUARD_UPDATE_FROM="+version,"ECHOGUARD_VERSION=latest")
+ for _,v:=range os.Environ(){if !strings.HasPrefix(v,"ECHOGUARD_VERSION=")&&!strings.HasPrefix(v,"ECHOGUARD_UPDATE_FROM=")&&!strings.HasPrefix(v,"ECHOGUARD_MENU_HANDOFF="){cmd.Env=append(cmd.Env,v)}}
+ cmd.Env=append(cmd.Env,"ECHOGUARD_UPDATE_FROM="+version,"ECHOGUARD_VERSION=latest","ECHOGUARD_MENU_HANDOFF=parent")
  cmd.Stdin=os.Stdin;cmd.Stdout=os.Stdout;cmd.Stderr=os.Stderr
  e=cmd.Run()
- if e!=nil{fmt.Fprintln(os.Stderr,"Update failed:",e)}else{fmt.Println("Update check complete. Run echoguard to open the installed version.")}
- if !interactive{ask("Press Enter to continue","")}
- return e
+ if e!=nil{
+  fmt.Fprintln(os.Stderr,"Update failed:",e)
+  if !interactive{fmt.Fprint(os.Stderr,"Press Enter to return to the menu...");_,_=input.ReadString('\n')}
+  return e
+ }
+ if interactive{return tui.ErrUpdated}
+ return nil
 }
 func diagnose(name string)error{
  c,e:=read(name);if e!=nil{return e};r:=engine.Exec{}
@@ -199,12 +210,19 @@ func service(args []string)error{
  switch args[0]{case "status","start","stop","restart":default:return errors.New("invalid action")}
  c:=exec.Command("systemctl",args[0],"echoguard.service","--no-pager");c.Stdout=os.Stdout;c.Stderr=os.Stderr;return c.Run()
 }
+func reopenMenu(e error)error{
+ if !errors.Is(e,tui.ErrUpdated){return e}
+ if os.Getenv("ECHOGUARD_NO_MENU")=="1"{return nil}
+ for _,f:=range []*os.File{os.Stdin,os.Stdout}{st,x:=f.Stat();if x!=nil||st.Mode()&os.ModeCharDevice==0{return nil}}
+ path:="/usr/local/sbin/echoguard"
+ return syscall.Exec(path,[]string{path},os.Environ())
+}
 func run(a []string)error{
- if len(a)==0{return tui.Run(dir,runtimeDir,version)}
+ if len(a)==0{return reopenMenu(tui.Run(dir,runtimeDir,version))}
  switch a[0]{
  case "__create":return add(a[1:])
  case "__update":return updateEchoGuard(false)
- case "update":return updateEchoGuard(true)
+ case "update":return reopenMenu(updateEchoGuard(true))
  case "__setup-link":if len(a)!=2{return errors.New("tunnel name required")};return setupLink(a[1],true)
  case "--version","version":fmt.Println("echoguard",version);return nil
  case "daemon":if e:=root();e!=nil{return e};ctx,cancel:=signal.NotifyContext(context.Background(),syscall.SIGTERM,syscall.SIGINT);defer cancel();return (&engine.Daemon{Dir:dir,Runtime:runtimeDir,Runner:engine.Exec{}}).Run(ctx)

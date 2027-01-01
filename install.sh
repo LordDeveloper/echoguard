@@ -77,5 +77,15 @@ if ! systemctl restart echoguard.service;then
  if [[ -f /usr/local/sbin/echoguard.previous ]];then mv -f /usr/local/sbin/echoguard.previous /usr/local/sbin/echoguard;systemctl restart echoguard.service || true;fi
  echo "Service failed; inspect journalctl -u echoguard.service";exit 1
 fi
-echo "Installed. Run: echoguard"
+echo "Installed successfully."
 echo "Checksum fixup is kernel-specific; run echoguard doctor. No offload, firewall or default route settings were changed by the installer."
+
+
+# New TUI updater re-executes the binary itself once its terminal is restored.
+# Direct installations and pre-handoff updaters open the installed menu here.
+if [[ "${ECHOGUARD_MENU_HANDOFF:-}" != parent && "${ECHOGUARD_NO_MENU:-}" != 1 && -t 0 && -t 1 ]];then
+ rm -rf "$tmp"
+ trap - EXIT
+ exec /usr/local/sbin/echoguard
+fi
+echo "Run: echoguard"

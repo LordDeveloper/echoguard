@@ -128,7 +128,7 @@ func Atomic(path string,b []byte, exclusive bool) error {
  if exclusive {return os.Link(f.Name(),path)}
  return os.Rename(f.Name(),path)
 }
-func Write(dir string,c Config,exclusive bool) error{if e:=Validate(c);e!=nil{return e};b,e:=yaml.Marshal(c);if e!=nil{return e};return Atomic(filepath.Join(dir,c.Name+".yaml"),b,exclusive)}
+func Write(dir string,c Config,exclusive bool) error{if e:=Validate(c);e!=nil{return e};b,e:=Format(c);if e!=nil{return e};return Atomic(filepath.Join(dir,c.Name+".yaml"),b,exclusive)}
 func Pair(a Config) (Config,Config,error) {
  a.Role="client";b:=a;b.Role="server"
  b.Network.LocalIP,b.Network.RemoteIP=a.Network.RemoteIP,a.Network.LocalIP

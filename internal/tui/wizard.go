@@ -83,12 +83,11 @@ func (m wizard) Update(msg tea.Msg)(tea.Model,tea.Cmd){
 }
 func (m wizard) View()string{
  var b strings.Builder;w:=contentWidth(m.width)
- top(&b,w)
- b.WriteString(cyan.Render(fmt.Sprintf("%s   %d/%d",m.title,m.step+1,len(m.fields)))+"\n\n")
+ compactHeader(&b,w,fmt.Sprintf("%s   %d/%d",m.title,m.step+1,len(m.fields)))
  f:=m.fields[m.step];b.WriteString(f.title+"\n\n")
  if len(f.choices)>0{
-  start,end:=window(len(f.choices),m.cursor,m.height-15);if m.height==0{end=len(f.choices)}
-  for i:=start;i<end;i++{menuLine(&b,f.choices[i].label,i==m.cursor,i,w)}
+  limit:=m.height-12;spaced:=limit>=len(f.choices)*2-1;if spaced{limit=(limit+1)/2};start,end:=window(len(f.choices),m.cursor,limit);if m.height==0{end=len(f.choices)}
+  for i:=start;i<end;i++{menuLine(&b,f.choices[i].label,i==m.cursor,i,w);if spaced&&i<end-1{b.WriteByte('\n')}}
  }else{
   if f.hint!="" {b.WriteString(grey.Render("Default: "+f.hint)+"\n")}
   start:=0;if m.pos>=w-4&&w>4{start=m.pos-w+5};end:=len(m.input);if w>4&&end>start+w-4{end=start+w-4}
@@ -162,9 +161,9 @@ func (m linkView) Update(msg tea.Msg)(tea.Model,tea.Cmd){
  switch v:=msg.(type){case tea.WindowSizeMsg:m.width=v.Width;m.height=v.Height;case tea.KeyMsg:switch v.String(){case "esc","enter","q","ctrl+c":return m,tea.Quit;case "down":w:=contentWidth(m.width);if w>0&&m.offset<(len(m.link)-1)/w{m.offset++};case "up":if m.offset>0{m.offset--}}};return m,nil
 }
 func (m linkView) View()string{
- var b strings.Builder;w:=contentWidth(m.width);top(&b,w);b.WriteString(cyan.Render("SetUp Link — "+m.name)+"\n"+yellow.Render("Private invitation • valid for 24 hours")+"\nPaste on server B in Join tunnel.\n\n")
+ var b strings.Builder;w:=contentWidth(m.width);compactHeader(&b,w,"SetUp Link — "+m.name);b.WriteString(yellow.Render("Private invitation • valid for 24 hours")+"\nPaste on server B in Join tunnel.\n\n")
  if w<1{w=1};var lines []string;for i:=0;i<len(m.link);i+=w{end:=i+w;if end>len(m.link){end=len(m.link)};lines=append(lines,m.link[i:end])}
- limit:=m.height-15;if limit<1{limit=1};start:=m.offset;if start>len(lines)-1{start=len(lines)-1};if start<0{start=0};end:=start+limit;if end>len(lines){end=len(lines)}
+ limit:=m.height-12;if limit<1{limit=1};start:=m.offset;if start>len(lines)-1{start=len(lines)-1};if start<0{start=0};end:=start+limit;if end>len(lines){end=len(lines)}
  b.WriteString(strings.Join(lines[start:end],"\n")+"\n\n"+grey.Render("↑/↓ Scroll   Enter / Esc Return"));return b.String()
 }
 func ShowLink(name,link string)error{_,e:=tea.NewProgram(linkView{name:name,link:link},tea.WithAltScreen()).Run();return e}

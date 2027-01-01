@@ -20,52 +20,67 @@ func statusLabel(status string) string {
  if status=="disabled" {return "stopped"}
  return status
 }
-func tunnelLine(b *strings.Builder,s engine.State,active bool,width int){
- if width<4{return}
- label:=fmt.Sprintf("%-15s %-12s %s → %s",s.Name,statusLabel(s.Status),s.Local,s.Remote)
- if s.Error!=""&&s.Status=="running"{label=fmt.Sprintf("%-15s %-12s %s → %s",s.Name,"running (!)",s.Local,s.Remote)}
- r:=[]rune(label);if len(r)>width-3{label=string(r[:width-4])+"…"}
- prefix:="  ";if active{prefix="● "}
+func bytesLabel(n uint64)string{
+ const unit=1024
+ if n<unit{return fmt.Sprintf("%d B",n)}
+ v:=float64(n);labels:=[]string{"KiB","MiB","GiB","TiB","PiB","EiB"}
+ for _,label:=range labels{v/=unit;if v<unit||label=="EiB"{return fmt.Sprintf("%.1f %s",v,label)}}
+ return fmt.Sprintf("%d B",n)
+}
+func listColumns(w int,stats bool)([]string,[]int){
+ // The two essential columns remain visible at narrower terminal sizes.
+ n:=w-4;if n<2{return nil,nil}
+ if w<42||(stats&&w<58){return []string{"Tunnel","Status"},[]int{n/2,n-n/2}}
+ if stats{return []string{"Tunnel","Status","RX","TX"},[]int{15,13,(w-36)/2,w-36-(w-36)/2}}
+ if w<70{return []string{"Tunnel","Status","Local address"},[]int{15,13,w-34}}
+ left:=(w-36)/2
+ return []string{"Tunnel","Status","Local address","Remote address"},[]int{15,13,left,w-36-left}
+}
+func listRow(cells []string,widths []int)string{
+ var cols []string;for i,w:=range widths{if i>=len(cells){break};cols=append(cols,padCell(cells[i],w))}
+ return strings.Join(cols,"  ")
+}
+func tunnelListHeader(b *strings.Builder,w int,stats bool){
+ headers,widths:=listColumns(w,stats);if len(headers)==0{return}
+ b.WriteString(grey.Render("  "+listRow(headers,widths))+"\n")
+ b.WriteString(grey.Render(strings.Repeat("─",w))+"\n")
+}
+func tunnelLine(b *strings.Builder,s engine.State,active bool,width int,stats bool){
+ _,widths:=listColumns(width,stats);if len(widths)==0{return}
+ status:=statusLabel(s.Status);if s.Error!=""&&s.Status=="running"{status="running (!)"}
+ cells:=[]string{s.Name,status,s.Local,s.Remote}
+ if stats{cells=[]string{s.Name,status,bytesLabel(s.RX),bytesLabel(s.TX)}}
+ label:=listRow(cells,widths);prefix:="  ";if active{prefix="● "}
  color:=statusColor(s.Status)
- // An entire tinted row for selected tunnel, with a matching status label on other rows.
  style:=lipgloss.NewStyle().Foreground(lipgloss.Color(color)).Bold(true)
  if active{style=style.Background(lipgloss.Color(color)).Foreground(lipgloss.Color("16")).Width(width)}
  b.WriteString(style.Render(prefix+label)+"\n")
 }
-func statusText(s engine.State,found bool) []string{
- if !found{return []string{"Tunnel is no longer configured."}}
+func statusTable(s engine.State,found bool,w int) []string{
+ if !found{return wrapStatus([]string{"Tunnel is no longer configured."},w)}
  handshake:="Never"
  if s.LastHandshake>0{handshake=time.Unix(s.LastHandshake,0).Format("2006-01-02 15:04:05 MST")+" ("+time.Since(time.Unix(s.LastHandshake,0)).Round(time.Second).String()+" ago)"}
- rows:=[]string{"Tunnel: "+s.Name,"Status: "+statusLabel(s.Status),"","Current error:"}
- current:=s.Error;if current==""{current="None"}
- rows=append(rows,strings.Split(current,"\n")...);rows=append(rows,"","Last recorded error:")
- last:=s.LastError;if last==""{last=s.Error};if last==""{last="None recorded"}
- if s.LastErrorAt>0{rows=append(rows,time.Unix(s.LastErrorAt,0).Format("2006-01-02 15:04:05 MST"))}
- rows=append(rows,strings.Split(last,"\n")...)
- return append(rows,"","Role: "+s.Role,"Local: "+s.Local,"Remote: "+s.Remote,"Public peer: "+s.Outer,fmt.Sprintf("UID: %d   UDP port: %d   MTU: %d",s.UID,s.Port,s.MTU),fmt.Sprintf("Mappings: %d",s.Mappings),"Last handshake: "+handshake,fmt.Sprintf("RX: %d bytes   TX: %d bytes",s.RX,s.TX))
-
-}
-func wrapStatus(lines []string,w int)[]string{
- if w<1{w=1};var out []string
- for _,line:=range lines{
-  // Strip terminal control characters from command output before display.
-  line=strings.Map(func(r rune)rune{if r=='\t'{return ' '};if r<32||r==127||r==0x1b{return -1};return r},line)
-  rs:=[]rune(line);for len(rs)>w{out=append(out,string(rs[:w]));rs=rs[w:]};out=append(out,string(rs))
- }
- return out
+ overview:=[]tableRow{{"Tunnel",s.Name,"117"},{"Status",statusLabel(s.Status),statusColor(s.Status)},{"Role",s.Role,""}}
+ current:=s.Error;currentColor:="203";if current==""{current="None";currentColor="42"}
+ last:=s.LastError;if last==""{last=s.Error};lastColor:="203";if last==""{last="None recorded";lastColor="245"}
+ at:="—";if s.LastErrorAt>0{at=time.Unix(s.LastErrorAt,0).Format("2006-01-02 15:04:05 MST")}
+ diagnostics:=[]tableRow{{"Current error",current,currentColor},{"Last error",last,lastColor},{"Recorded at",at,""}}
+ connection:=[]tableRow{{"Local address",s.Local,""},{"Remote address",s.Remote,""},{"Public peer",s.Outer,""},{"UID",fmt.Sprint(s.UID),""},{"UDP port",fmt.Sprint(s.Port),""},{"MTU",fmt.Sprint(s.MTU),""},{"Port mappings",fmt.Sprint(s.Mappings),""}}
+ traffic:=[]tableRow{{"Last handshake",handshake,""},{"RX",fmt.Sprintf("%s (%d bytes)",bytesLabel(s.RX),s.RX),"42"},{"TX",fmt.Sprintf("%s (%d bytes)",bytesLabel(s.TX),s.TX),"117"}}
+ var lines []string
+ sections:=[]struct{title string;rows []tableRow}{{"Overview",overview},{"Diagnostics",diagnostics},{"Connection",connection},{"Traffic",traffic}}
+ for i,sec:=range sections{if i>0{lines=append(lines,"")};lines=append(lines,heading(clipCell(sec.title,w)));lines=append(lines,infoTable(sec.rows,w)...)}
+ return lines
 }
 func (m Model) statusLines(w int)[]string{
- for _,s:=range m.States{if s.Name==m.Name{return wrapStatus(statusText(s,true),w)}}
- return wrapStatus(statusText(engine.State{},false),w)
+ for _,s:=range m.States{if s.Name==m.Name{return statusTable(s,true,w)}}
+ return statusTable(engine.State{},false,w)
 }
-func (m Model) statusLimit()int{n:=m.Height-12;if n<1{n=1};if m.Height==0{n=30};return n}
+func (m Model) statusLimit()int{n:=m.Height-8;if n<1{n=1};if m.Height==0{n=40};return n}
 func (m Model) statusView()string{
- var b strings.Builder;w:=contentWidth(m.Width);top(&b,w)
- b.WriteString(cyan.Render("Tunnel status — "+m.Name)+"\n")
+ var b strings.Builder;w:=contentWidth(m.Width);compactHeader(&b,w,"Tunnel status — "+m.Name)
  rows:=m.statusLines(w);limit:=m.statusLimit();max:=len(rows)-limit;if max<0{max=0};start:=m.StatusOffset;if start>max{start=max};if start<0{start=0};end:=start+limit;if end>len(rows){end=len(rows)}
- for _,line:=range rows[start:end]{
-  if strings.HasPrefix(line,"Status: ")&&len(strings.Fields(line))>1{b.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color(statusColor(strings.Fields(line)[1]))).Bold(true).Render(line))}else if line=="Current error:"||line=="Last recorded error:"{b.WriteString(yellow.Render(line))}else{b.WriteString(line)};b.WriteByte('\n')
- }
- b.WriteString(grey.Render(fmt.Sprintf("↑/↓ Scroll   Esc Back   Auto-refresh · %d/%d",end,len(rows))))
+ writeLines(&b,rows[start:end])
+ b.WriteString("\n"+grey.Render(clipCell(fmt.Sprintf("↑/↓ Scroll   Esc Back   Auto-refresh · %d/%d",end,len(rows)),w)))
  return b.String()
 }

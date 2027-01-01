@@ -36,7 +36,9 @@ To get or refresh an invitation: **Tunnel management → select tunnel → SetUp
 
 Delete, Stop, Restart and Update actions require explicit confirmation (default No); delete can be confirmed using Y or the arrow-key dialog. Use `echoguard tunnel status blu` for JSON details or `echoguard status` for the overall list.
 
-**Update EchoGuard** in the main menu checks the latest published release with the installer, verifies the release checksum and avoids installing the same or an older version. Installing a newer release restarts the EchoGuard service and briefly interrupts its managed tunnels. Existing config files and Tutu are retained. Run `echoguard` again after the update.
+**Update EchoGuard** in the main menu checks the latest published release with the installer, verifies the release checksum and avoids installing the same or an older version. Installing a newer release restarts the EchoGuard service and briefly interrupts its managed tunnels. Existing config files and Tutu are retained. The installed menu reopens automatically in interactive terminals after installation or update. Set `ECHOGUARD_NO_MENU=1` for unattended installs.
+
+New and rewritten YAML files use two-space indentation and blank lines between sections. To explicitly format an existing configuration, run `echoguard tunnel format blu`. This rewrites the YAML from its validated settings (custom comments are not retained) and triggers the normal watcher reapply only if the file changed. Existing files are not mass-rewritten during upgrades.
 
 ## Routing
 
