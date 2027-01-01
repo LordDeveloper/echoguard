@@ -110,6 +110,12 @@ jobs:
             exit 0
           fi
           # Never publish binaries against an existing tag pointing to another commit.
-          tagsha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$VERSION" --jq .sha 2>/dev/null || true)"
-          if [[ -n "$tagsha" && "$tagsha" != "$GITHUB_SHA" ]]; then echo "Tag commit mismatch"; exit 1; fi
+          # ls-remote returns empty output (success) for a nonexistent tag.
+          # An HTTP/error response from gh api is not a tag SHA.
+          refs="$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$VERSION" "refs/tags/$VERSION^{}")"
+          tagsha="$(printf '%s\n' "$refs" | awk -v ref="refs/tags/$VERSION^{}" '$2 == ref { print $1 }')"
+          if [[ -z "$tagsha" ]]; then
+            tagsha="$(printf '%s\n' "$refs" | awk -v ref="refs/tags/$VERSION" '$2 == ref { print $1 }')"
+          fi
+          if [[ -n "$tagsha" && "$tagsha" != "$GITHUB_SHA" ]]; then echo "Tag commit mismatch: $tagsha != $GITHUB_SHA"; exit 1; fi
           gh release create "$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --notes "Development preview; verify network behavior before production use. Native Tutu and EchoGuard bundles for Ubuntu 22.04/24.04 and Debian 12/13 on AMD64 and ARM64."
