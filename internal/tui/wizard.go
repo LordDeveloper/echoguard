@@ -31,6 +31,7 @@ type wizard struct {
  err string
  done, cancelled bool
  prepare func(*wizard)
+ dashboard *Dashboard
 }
 var ErrCancelled = errors.New("cancelled")
 func (m wizard) Init() tea.Cmd { return nil }
@@ -93,22 +94,29 @@ func (m wizard) Update(msg tea.Msg)(tea.Model,tea.Cmd){
  return m,nil
 }
 func (m wizard) View()string{
+ if m.dashboard==nil{return m.bodyView()}
+ header,h:=m.dashboard.layout(m.width,m.height);m.height=h
+ if tooSmall(m.width,h){return header+resizeNotice(m.width)};return header+m.bodyView()
+}
+func (m wizard) bodyView()string{
  var b strings.Builder;w:=contentWidth(m.width)
  compactHeader(&b,w,fmt.Sprintf("%s   %d/%d",m.title,m.step+1,len(m.fields)))
- f:=m.fields[m.step];b.WriteString(f.title+"\n\n")
+ f:=m.fields[m.step];b.WriteString(cyan.Render(clipCell(f.title,w))+"\n")
+ var errLines []string;if m.err!=""{errLines=wrapStatus([]string{m.err},w);if len(errLines)>2{errLines=errLines[:2]};if m.height>0&&m.height<8&&len(errLines)>1{errLines=errLines[:1]}}
  if binaryChoice(f){b.WriteString(buttonPair(f.choices[0].label,f.choices[1].label,m.cursor,w)+"\n")}else if len(f.choices)>0{
-  limit:=m.height-12;start,end:=window(len(f.choices),m.cursor,limit);if m.height==0{end=len(f.choices)}
+  limit:=m.height-5-len(errLines);start,end:=window(len(f.choices),m.cursor,limit);if m.height==0{end=len(f.choices)}
   for i:=start;i<end;i++{menuLine(&b,f.choices[i].label,i==m.cursor,i,w)}
  }else{
-  if f.hint!="" {b.WriteString(grey.Render("Default: "+f.hint)+"\n")}
-  start:=0;if m.pos>=w-4&&w>4{start=m.pos-w+5};end:=len(m.input);if w>4&&end>start+w-4{end=start+w-4}
-  b.WriteString(cyan.Render("  "+string(m.input[start:m.pos]))+selected.Render(" ")+cyan.Render(string(m.input[m.pos:end]))+"\n")
+  if f.hint!="" {b.WriteString(grey.Render(clipCell("Default: "+f.hint,w))+"\n")}
+  span:=w-3;if span<0{span=0};start:=m.pos-span;if start<0{start=0};end:=start+span;if end>len(m.input){end=len(m.input)};if end<m.pos{end=m.pos}
+  b.WriteString(cyan.Render(clipCell("  "+string(m.input[start:m.pos]),w-1))+selected.Render(" ")+cyan.Render(clipCell(string(m.input[m.pos:end]),w-(m.pos-start)-3))+"\n")
  }
- if m.err!=""{b.WriteString("\n"+red.Render(m.err)+"\n")}
- help:="↑/↓ Select   Enter Continue   Esc Back   Ctrl+C Cancel";if binaryChoice(f){help="←/→ Select   Enter Continue   Esc Back"};b.WriteString("\n"+grey.Render(clipCell(help,w)))
+ for _,line:=range errLines{b.WriteString(red.Render(line)+"\n")}
+ help:="↑/↓ Select   Enter Continue   Esc Back";if len(f.choices)==0{help="Type value   Enter Continue   Esc Back"};if binaryChoice(f){help="←/→ Select   Enter Continue   Esc Back"};b.WriteString("\n"+grey.Render(clipCell(help,w)))
  return b.String()
 }
-func runWizard(m wizard)([]string,error){
+func runWizard(m wizard,dashboard ...Dashboard)([]string,error){
+ if len(dashboard)>0{m.dashboard=&dashboard[0]}
  m.values=make([]string,len(m.fields));m.enterStep()
  out,e:=tea.NewProgram(m,tea.WithAltScreen()).Run();if e!=nil{return nil,e}
  result:=out.(wizard);if !result.done||result.cancelled{return nil,ErrCancelled};return result.values,nil
@@ -156,9 +164,9 @@ func newCreateWizard(def config.Suggestions, hint func(string,string)string)(wiz
  }
  return m,nil
 }
-func CreateWizard(def config.Suggestions,hint func(string,string)string)(WizardResult,error){
+func CreateWizard(def config.Suggestions,hint func(string,string)string,dashboard ...Dashboard)(WizardResult,error){
  m,e:=newCreateWizard(def,hint);if e!=nil{return WizardResult{},e}
- v,e:=runWizard(m);if e!=nil{return WizardResult{},e};return resultFromWizard(v)
+ if len(dashboard)>0{m.dashboard=&dashboard[0]};v,e:=runWizard(m);if e!=nil{return WizardResult{},e};return resultFromWizard(v)
 }
 func resultFromWizard(v []string)(WizardResult,error){
  var r WizardResult
@@ -167,16 +175,16 @@ func resultFromWizard(v []string)(WizardResult,error){
  r.UID,_=strconv.Atoi(v[6]);r.Port,_=strconv.Atoi(v[7]);r.MTU,_=strconv.Atoi(v[9]);r.Keepalive,_=strconv.Atoi(v[10]);r.Exit=v[11]=="yes"
  return r,nil
 }
-func PromptLink()(string,error){
- v,e:=runWizard(wizard{title:"Join tunnel",fields:[]field{{title:"Paste private EchoGuard invitation",validate:func(s string)error{_,e:=config.DecodeJoin(s);return e}}}});if e!=nil{return "",e};return v[0],nil
+func PromptLink(dashboard ...Dashboard)(string,error){
+ v,e:=runWizard(wizard{title:"Join tunnel",fields:[]field{{title:"Paste private EchoGuard invitation",validate:func(s string)error{_,e:=config.DecodeJoin(s);return e}}}},dashboard...);if e!=nil{return "",e};return v[0],nil
 }
-func ConfirmExit()(bool,error){
- v,e:=runWizard(wizard{title:"Join tunnel",fields:[]field{{title:"Allow Internet exit (SNAT + IPv4 forwarding)?",hint:"yes",choices:[]choice{{"yes","Enabled"},{"no","Disabled"}}}}});if e!=nil{return false,e};return v[0]=="yes",nil
+func ConfirmExit(dashboard ...Dashboard)(bool,error){
+ v,e:=runWizard(wizard{title:"Join tunnel",fields:[]field{{title:"Allow Internet exit (SNAT + IPv4 forwarding)?",hint:"yes",choices:[]choice{{"yes","Enabled"},{"no","Disabled"}}}}},dashboard...);if e!=nil{return false,e};return v[0]=="yes",nil
 }
-type linkView struct{ name,link,notice string; width,height,offset int }
+type linkView struct{ name,link,notice string; width,height,offset int; dashboard *Dashboard }
 type clipboardResult struct{ err error }
 func (m linkView) Init()tea.Cmd{return nil}
-func (m linkView) span()int{w:=m.width-2;if m.width==0{w=76};if w<1{w=1};return w}
+func (m linkView) span()int{w:=contentWidth(m.width);if w<1{w=1};return w}
 func (m linkView) Update(msg tea.Msg)(tea.Model,tea.Cmd){
  switch v:=msg.(type){
  case tea.WindowSizeMsg:m.width=v.Width;m.height=v.Height
@@ -196,11 +204,16 @@ func (m linkView) Update(msg tea.Msg)(tea.Model,tea.Cmd){
  return m,nil
 }
 func (m linkView) View()string{
- var b strings.Builder;w:=contentWidth(m.width);compactHeader(&b,w,"SetUp Link — "+m.name);b.WriteString(yellow.Render("Private invitation • valid for 24 hours")+"\nPaste on server B in Join tunnel.\n\n")
+ if m.dashboard==nil{return m.bodyView()}
+ header,h:=m.dashboard.layout(m.width,m.height);m.height=h
+ if tooSmall(m.width,h){return header+resizeNotice(m.width)};return header+m.bodyView()
+}
+func (m linkView) bodyView()string{
+ var b strings.Builder;w:=contentWidth(m.width);compactHeader(&b,w,"SetUp Link — "+m.name);b.WriteString(yellow.Render(clipCell("Private invitation • valid for 24 hours",w))+"\n"+grey.Render(clipCell("Paste on server B in Join tunnel.",w))+"\n")
  span:=m.span();start:=m.offset;if max:=len(m.link)-span;start>max{start=max};if start<0{start=0};end:=start+span;if end>len(m.link){end=len(m.link)}
- b.WriteString(m.link[start:end]+"\n\n")
+ b.WriteString(cyan.Render(m.link[start:end])+"\n")
  b.WriteString(grey.Render(clipCell(fmt.Sprintf("Characters %d–%d / %d",start+1,end,len(m.link)),w))+"\n")
- if m.notice!=""{writeLines(&b,wrapStatus([]string{m.notice},w))}
+ if m.notice!=""{lines:=wrapStatus([]string{m.notice},w);max:=m.height-7;if m.height==0{max=len(lines)};if max<0{max=0};if len(lines)>max{lines=lines[:max]};writeLines(&b,lines)}
  b.WriteString(grey.Render(clipCell("C Copy full link   ←/→ Scroll   Enter / Esc Return",w)));return b.String()
 }
-func ShowLink(name,link string)error{_,e:=tea.NewProgram(linkView{name:name,link:link},tea.WithAltScreen()).Run();return e}
+func ShowLink(name,link string,dashboard ...Dashboard)error{m:=linkView{name:name,link:link};if len(dashboard)>0{m.dashboard=&dashboard[0]};_,e:=tea.NewProgram(m,tea.WithAltScreen()).Run();return e}

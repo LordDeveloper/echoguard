@@ -73,7 +73,7 @@ func add(args []string)error{
  if len(args)!=0{return errors.New("use the interactive Create tunnel wizard")}
  if e:=root();e!=nil{return e}
  def,e:=wizardDefaults();if e!=nil{return e}
- w,e:=tui.CreateWizard(def,localIPHint);if errors.Is(e,tui.ErrCancelled){return nil};if e!=nil{return e}
+ w,e:=tui.CreateWizard(def,localIPHint,tui.HeaderInfo(dir,runtimeDir,version));if errors.Is(e,tui.ErrCancelled){return nil};if e!=nil{return e}
  return saveWizard(w,true)
 }
 func saveWizard(w tui.WizardResult,show bool)error{
@@ -92,7 +92,7 @@ func saveWizard(w tui.WizardResult,show bool)error{
  })
  if e!=nil{return e}
  if !show{return json.NewEncoder(os.Stdout).Encode(struct{Name,Link string}{ca.Name,link})}
- return tui.ShowLink(ca.Name,link)
+ return tui.ShowLink(ca.Name,link,tui.HeaderInfo(dir,runtimeDir,version))
 }
 func setupLink(name string,pause bool)error{
  var link string
@@ -102,12 +102,12 @@ func setupLink(name string,pause bool)error{
   b,e:=os.ReadFile(p);if e!=nil{return e};link,e=config.RefreshJoin(strings.TrimSpace(string(b)),a);if e!=nil{return e}
   return config.Atomic(p,[]byte(link+"\n"),false)
  })
- if e!=nil{return e};if pause{return tui.ShowLink(name,link)};fmt.Println(link);return nil
+ if e!=nil{return e};if pause{return tui.ShowLink(name,link,tui.HeaderInfo(dir,runtimeDir,version))};fmt.Println(link);return nil
 }
 func join(args []string)error{
  var link string
- if len(args)==0{var e error;link,e=tui.PromptLink();if errors.Is(e,tui.ErrCancelled){return nil};if e!=nil{return e}}else if len(args)==1&&args[0]=="--stdin"{b,e:=io.ReadAll(io.LimitReader(os.Stdin,65537));if e!=nil{return e};link=strings.TrimSpace(string(b))}else if len(args)==1{link=args[0]}else{return errors.New("usage: echoguard join [--stdin]")}
- c,e:=config.DecodeJoin(link);if e!=nil{return e};if c.Exit{if len(args)!=0{return errors.New("join with Internet exit requires interactive Join tunnel confirmation")};answer,e:=tui.ConfirmExit();if errors.Is(e,tui.ErrCancelled){return nil};if e!=nil{return e};c.Exit=answer};return saveJoined(c)
+ if len(args)==0{var e error;link,e=tui.PromptLink(tui.HeaderInfo(dir,runtimeDir,version));if errors.Is(e,tui.ErrCancelled){return nil};if e!=nil{return e}}else if len(args)==1&&args[0]=="--stdin"{b,e:=io.ReadAll(io.LimitReader(os.Stdin,65537));if e!=nil{return e};link=strings.TrimSpace(string(b))}else if len(args)==1{link=args[0]}else{return errors.New("usage: echoguard join [--stdin]")}
+ c,e:=config.DecodeJoin(link);if e!=nil{return e};if c.Exit{if len(args)!=0{return errors.New("join with Internet exit requires interactive Join tunnel confirmation")};answer,e:=tui.ConfirmExit(tui.HeaderInfo(dir,runtimeDir,version));if errors.Is(e,tui.ErrCancelled){return nil};if e!=nil{return e};c.Exit=answer};return saveJoined(c)
 }
 func withName(args []string)(string,error){if len(args)==0{n:=ask("Tunnel name","");if n==""{return "",errors.New("name required")};return n,nil};if len(args)!=1{return "",errors.New("provide one tunnel name")};return args[0],nil}
 func tunnel(args []string)error{

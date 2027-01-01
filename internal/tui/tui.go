@@ -43,12 +43,13 @@ var actions=[]item{
 }
 type tick time.Time
 type returned struct{err error; update bool; deleted,kind,output string}
-type Model struct{Cursor,Page,TunnelCursor,ActionCursor,Width,Height,StatusOffset,StatusBack int;Dir,Runtime,Version,Name string;States []engine.State;Err string; ConfirmTitle string; ConfirmArgs []string; ConfirmYes,Updated bool; PendingDeletes map[string]bool; Form *wizard; FormKind string; Link *linkView; Busy bool; OutputTitle,Output,SecretLink string; OutputOffset int; Diagnostics []DiagnosticSection; PortArgs []string}
+type Model struct{Cursor,Page,TunnelCursor,ActionCursor,Width,Height,StatusOffset,StatusBack,ConfirmOffset int;Dir,Runtime,Version,Name string;States []engine.State;Err string; ConfirmTitle string; ConfirmArgs []string; ConfirmYes,Updated,DaemonAvailable bool; PendingDeletes map[string]bool; Form *wizard; FormKind string; Link *linkView; Busy bool; OutputTitle,Output,SecretLink string; OutputOffset int; Diagnostics []DiagnosticSection; PortArgs []string}
 func refresh()tea.Cmd{return tea.Tick(time.Second,func(t time.Time)tea.Msg{return tick(t)})}
 func (m Model) Init()tea.Cmd{return refresh()}
 func (m *Model) reload(){
  previous:="";if m.TunnelCursor<len(m.States){previous=m.States[m.TunnelCursor].Name}
- m.States,_=engine.ReadStatus(m.Runtime)
+ var statusErr error
+ m.States,statusErr=engine.ReadStatus(m.Runtime);m.DaemonAvailable=statusErr==nil
  // The daemon reconciles asynchronously. Hide a successfully removed config
  // while its old runtime snapshot is being retired, but retain cleanup errors.
  if len(m.PendingDeletes)>0{
@@ -98,6 +99,7 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
   key:=v.String()
   if key=="ctrl+c"{if m.Busy{return m,nil};return m,tea.Quit}
   if m.Busy{return m,nil}
+  if tooSmall(m.Width,m.bodyHeight())&&key!="esc"{return m,nil}
   if m.Form!=nil{
    next,_:=m.Form.Update(v);w:=next.(wizard)
    if w.cancelled||w.done{if w.cancelled{m.SecretLink=""};return m.finishForm(w)}
@@ -113,11 +115,13 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
   }
   if m.ConfirmTitle!=""{
    switch key{
-   case "esc":m.ConfirmTitle="";m.ConfirmArgs=nil;m.ConfirmYes=false
+   case "up","k":if m.ConfirmOffset>0{m.ConfirmOffset--}
+   case "down","j":if m.ConfirmOffset<len(wrapStatus([]string{m.ConfirmTitle},contentWidth(m.Width)))-m.confirmLimit(){m.ConfirmOffset++}
+   case "esc":m.ConfirmTitle="";m.ConfirmArgs=nil;m.ConfirmYes=false;m.ConfirmOffset=0
    case "left":m.ConfirmYes=false
    case "right":m.ConfirmYes=true
    case "tab":m.ConfirmYes=!m.ConfirmYes
-   case "enter":args:=m.ConfirmArgs;yes:=m.ConfirmYes;m.ConfirmTitle="";m.ConfirmArgs=nil;m.ConfirmYes=false;if yes{return m.activate(args)}
+   case "enter":args:=m.ConfirmArgs;yes:=m.ConfirmYes;m.ConfirmTitle="";m.ConfirmArgs=nil;m.ConfirmYes=false;m.ConfirmOffset=0;if yes{return m.activate(args)}
    };return m,nil
   }
   if m.Page==3{
@@ -161,9 +165,13 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
  return m,nil
 }
 func(m Model)View()string{
+ header,h:=m.dashboard().layout(m.Width,m.Height)
+ if tooSmall(m.Width,h){return header+resizeNotice(m.Width)};return header+m.bodyView(h)
+}
+func(m Model)bodyView(h int)string{
  if m.Busy{var b strings.Builder;w:=contentWidth(m.Width);compactHeader(&b,w,"Working");b.WriteString(yellow.Render("Please wait…"));return b.String()}
- if m.Form!=nil{return m.Form.View()}
- if m.Link!=nil{return m.Link.View()}
+ if m.Form!=nil{form:=*m.Form;form.width=m.Width;form.height=h;return form.bodyView()}
+ if m.Link!=nil{link:=*m.Link;link.width=m.Width;link.height=h;return link.bodyView()}
  if m.OutputTitle!=""{return m.outputView()}
  if m.Page==3{return m.statusView()}
  if m.ConfirmTitle!=""{return m.confirmView()}
@@ -171,11 +179,7 @@ func(m Model)View()string{
  var count,cursor int
  switch m.Page{
  case 0:
-  if m.Height>0&&m.Height<20{compactHeader(&b,w,"Main menu")}else{top(&b,w);b.WriteByte('\n')}
-  status:="Unavailable";statusColor:="203";if _,e:=engine.ReadStatus(m.Runtime);e==nil{status="Running";statusColor="42"}
-  live:=0;for _,s:=range m.States{if s.Status=="running"{live++}}
-  writeLines(&b,infoTable([]tableRow{{"Version",m.Version,"117"},{"GitHub","LordDeveloper/echoguard",""},{"Daemon",status,statusColor},{"Active tunnels",fmt.Sprintf("%d / %d",live,len(m.States)),"42"}},w))
-  b.WriteString("\n"+heading("Main menu")+"\n");count,cursor=len(items),m.Cursor
+  compactHeader(&b,w,"Main menu");count,cursor=len(items),m.Cursor
  case 1,4:
   title:="Tunnel management";if m.Page==4{title="Live statistics"}
   compactHeader(&b,w,title)
@@ -183,14 +187,14 @@ func(m Model)View()string{
   count,cursor=len(m.States),m.TunnelCursor
  case 2:
   compactHeader(&b,w,"Manage tunnel — "+m.Name)
-  for _,s:=range m.States{if s.Name==m.Name{writeLines(&b,infoTable([]tableRow{{"Interface",s.Name,"117"},{"Status",statusLabel(s.Status),statusColor(s.Status)}},w));b.WriteByte('\n');break}}
+  for _,s:=range m.States{if s.Name==m.Name{if h==0||h>=14{writeLines(&b,infoTable([]tableRow{{"Interface",s.Name,"117"},{"Status",statusLabel(s.Status),statusColor(s.Status)}},w));b.WriteByte('\n')}else{b.WriteString(colored(clipCell("Status: "+statusLabel(s.Status),w),statusColor(s.Status))+"\n")};break}}
   count,cursor=len(actions),m.ActionCursor
  }
  // Keep menu entries on consecutive rows; reserve whitespace for sections.
  footer:=2;var errLines []string
- if m.Err!=""{errLines=wrapStatus([]string{m.Err},w);if len(errLines)>2{errLines=errLines[:2]};footer+=len(errLines)+1}
- limit:=m.Height-strings.Count(b.String(),"\n")-footer
- if m.Height==0{limit=count}
+ if m.Err!=""{errLines=wrapStatus([]string{m.Err},w);if len(errLines)>2{errLines=errLines[:2]};if h>0&&h-strings.Count(b.String(),"\n")<7{errLines=errLines[:1]};if h>0&&h-strings.Count(b.String(),"\n")<5{errLines=nil};if len(errLines)>0{footer+=len(errLines)+1}}
+ limit:=h-strings.Count(b.String(),"\n")-footer
+ if h==0{limit=count}
  start,end:=window(count,cursor,limit)
  for n:=start;n<end;n++{
   switch m.Page{
@@ -202,13 +206,16 @@ func(m Model)View()string{
  }
  if len(errLines)>0{b.WriteByte('\n');for _,line:=range errLines{b.WriteString(red.Render(line)+"\n")}}
  b.WriteString("\n"+grey.Render(clipCell("↑/↓ Move   Enter Select   Esc Back/Exit",w))+"\n")
- return b.String()
+ return strings.TrimRight(b.String(),"\n")
 }
 func(m Model)confirmView()string{
  var b strings.Builder;w:=contentWidth(m.Width);compactHeader(&b,w,"Confirm action")
- for _,line:=range wrapStatus([]string{m.ConfirmTitle},w){b.WriteString(line+"\n")}
+ lines:=wrapStatus([]string{m.ConfirmTitle},w);limit:=m.confirmLimit()
+ start:=m.ConfirmOffset;if max:=len(lines)-limit;start>max{start=max};if start<0{start=0};end:=start+limit;if end>len(lines){end=len(lines)}
+ for _,line:=range lines[start:end]{b.WriteString(line+"\n")}
  b.WriteByte('\n');index:=0;if m.ConfirmYes{index=1};b.WriteString(buttonPair("Cancel","Confirm",index,w)+"\n")
- b.WriteString("\n"+grey.Render(clipCell("←/→ Select   Enter Apply   Esc Cancel",w)));return b.String()
+ help:="←/→ Select   Enter Apply   Esc Cancel";if len(lines)>limit{help="↑/↓ Scroll   ←/→ Select   Enter Apply   Esc Cancel"};b.WriteString("\n"+grey.Render(clipCell(help,w)));return b.String()
 }
+func (m Model) confirmLimit()int{if m.Height==0{return 100};n:=m.bodyHeight()-6;if n<1{n=1};return n}
 var ErrUpdated=errors.New("update completed; reopen menu")
 func Run(dir,runtime,version string)error{m:=Model{Dir:dir,Runtime:runtime,Version:version};m.reload();out,e:=tea.NewProgram(m,tea.WithAltScreen()).Run();if e!=nil{return e};if result,ok:=out.(Model);ok&&result.Updated{return ErrUpdated};return nil}

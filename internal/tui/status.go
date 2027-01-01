@@ -77,7 +77,7 @@ func (m Model) statusLines(w int)[]string{
  for _,s:=range m.States{if s.Name==m.Name{return statusTable(s,true,w)}}
  return statusTable(engine.State{},false,w)
 }
-func (m Model) statusLimit()int{n:=m.Height-8;if n<1{n=1};if m.Height==0{n=40};return n}
+func (m Model) statusLimit()int{n:=m.bodyHeight()-4;if n<1{n=1};if m.Height==0{n=40};return n}
 func (m Model) statusView()string{
  var b strings.Builder;w:=contentWidth(m.Width);compactHeader(&b,w,"Tunnel status — "+m.Name)
  rows:=m.statusLines(w);limit:=m.statusLimit();max:=len(rows)-limit;if max<0{max=0};start:=m.StatusOffset;if start>max{start=max};if start<0{start=0};end:=start+limit;if end>len(rows){end=len(rows)}

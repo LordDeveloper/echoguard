@@ -13,7 +13,7 @@ func TestTunnelColors(t *testing.T){
  }
 }
 func TestStatusErrorVisible(t *testing.T){
- m:=Model{Name:"blu",Page:3,Width:100,Height:30,States:[]engine.State{{Name:"blu",Status:"error",Error:"public address is not assigned to eth0",LastError:"route collision"}}}
+ m:=Model{Name:"blu",Page:3,Width:100,Height:46,States:[]engine.State{{Name:"blu",Status:"error",Error:"public address is not assigned to eth0",LastError:"route collision"}}}
  v:=m.View()
  for _,s:=range []string{"Tunnel status","Status","error","Overview","Diagnostics","public address is not assigned to eth0","route collision"}{if !strings.Contains(v,s){t.Fatalf("missing %q: %s",s,v)}}
  m.Width=5;_ = m.View()

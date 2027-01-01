@@ -74,7 +74,7 @@ func infoTable(rows []tableRow,w int)[]string{
 }
 func writeLines(b *strings.Builder,lines []string){for _,line:=range lines{b.WriteString(line);b.WriteByte('\n')}}
 func heading(s string)string{return cyan.Render(s)}
+// The global dashboard already provides the logo and separator.
 func compactHeader(b *strings.Builder,w int,title string){
- b.WriteString(cyan.Render(clipCell("ECHOGUARD",w))+"\n")
- b.WriteString(rule(w)+"\n\n"+heading(clipCell(title,w))+"\n\n")
+ b.WriteString(heading(clipCell(title,w))+"\n\n")
 }
