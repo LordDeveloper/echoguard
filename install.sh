@@ -18,11 +18,117 @@ case "$os_id:$os_version_id" in
  debian:13) distro=debian13;;
  *) echo "Unsupported distribution: $os_id $os_version_id. Available: Ubuntu 22.04/24.04/26.04, Debian 12/13."; exit 1;;
 esac
-# Never compile on the target server.
+# Use prebuilt binaries; build the kernel-specific checksum module locally via DKMS.# Never compile on the target server.
+
 install_deps() {
  apt-get update
  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl tar wireguard-tools iproute2 ethtool nftables iptables procps
 }
+
+install_checksum_fixup() (
+ set -euo pipefail
+
+ local kernel version source_dir module_dir backend
+ kernel="$(uname -r)"
+
+ echo "Installing Tutu checksum fixup for kernel $kernel..."
+
+ # Install kernel-specific build dependencies.
+ apt-get update || return 1
+
+ DEBIAN_FRONTEND=noninteractive apt-get install -y \
+  --no-install-recommends \
+  build-essential dkms "linux-headers-$kernel" || return 1
+
+ # Verify kernel headers.
+ if [[ ! -d "/lib/modules/$kernel/build" ]];then
+  echo "Missing kernel headers for $kernel" >&2
+  return 1
+ fi
+
+ # Detect the bundled Tutu version.
+ backend="$tmp/bundle/tuctl"
+
+ version="$("$backend" version 2>&1 | \
+  sed -nE 's/^tutuicmptunnel: ([0-9]+(\.[0-9]+)+).*/\1/p')"
+
+ if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]];then
+  echo "Unable to detect Tutu version." >&2
+  return 1
+ fi
+
+ # Extract the bundled Tutu source.
+ source_dir="$tmp/checksum-source"
+ mkdir -p "$source_dir" || return 1
+
+ tar -xzf "$tmp/bundle/tutu-source.tar.gz" \
+  -C "$source_dir" \
+  --no-same-owner \
+  --no-same-permissions || return 1
+
+ module_dir="$source_dir/tutu/tutu_csum_fixup"
+
+ if [[ ! -f "$module_dir/Makefile.in" ||
+       ! -f "$module_dir/dkms.conf.in" ||
+       ! -f "$module_dir/tutu_csum_fixup.c" ||
+       ! -f "$module_dir/csum-hack.h" ]];then
+  echo "Checksum module source is missing." >&2
+  return 1
+ fi
+
+ cd "$module_dir" || return 1
+
+ cp Makefile.in Makefile || return 1
+
+ sed "s/@tutuicmptunnel_VERSION@/$version/g" \
+  dkms.conf.in > dkms.conf || return 1
+
+ # Register the module only when necessary.
+ if [[ ! -d "/var/lib/dkms/tutu_csum_fixup/$version" ]];then
+  dkms add . || return 1
+ fi
+
+ # Build and install for the running kernel.
+ if ! dkms status -m tutu_csum_fixup \
+  -v "$version" -k "$kernel" | grep -q ': installed';then
+
+  dkms build -m tutu_csum_fixup \
+   -v "$version" -k "$kernel" || return 1
+
+  dkms install -m tutu_csum_fixup \
+   -v "$version" -k "$kernel" || return 1
+ fi
+
+ depmod -a "$kernel" || return 1
+
+ # Load the module without restarting Tutu.
+ if [[ ! -d /sys/module/tutu_csum_fixup ]];then
+  modprobe tutu_csum_fixup force_sw_checksum=1 || return 1
+ fi
+
+ # Repair the runtime parameter without unloading the module.
+ if [[ -w /sys/module/tutu_csum_fixup/parameters/force_sw_checksum ]];then
+  echo 1 > /sys/module/tutu_csum_fixup/parameters/force_sw_checksum || return 1
+ fi
+
+ # Verify the runtime configuration.
+ if [[ "$(cat /sys/module/tutu_csum_fixup/parameters/force_sw_checksum 2>/dev/null)" != 1 ]];then
+  echo "Checksum fixup runtime verification failed." >&2
+  return 1
+ fi
+
+ # Configure boot persistence.
+ mkdir -p /etc/modules-load.d /etc/modprobe.d || return 1
+
+ printf '%s\n' 'tutu_csum_fixup' \
+  > /etc/modules-load.d/echoguard-checksum.conf || return 1
+
+ printf '%s\n' 'options tutu_csum_fixup force_sw_checksum=1' \
+  > /etc/modprobe.d/echoguard-checksum.conf || return 1
+
+ echo "Tutu checksum fixup installed and loaded successfully."
+)
+
 if [[ -z "${ECHOGUARD_UPDATE_FROM:-}" ]];then install_deps;fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -111,8 +217,25 @@ install -m 644 "$tmp/bundle/echoguard.service" /etc/systemd/system/echoguard.ser
 install -d -m 755 /usr/local/share/echoguard
 install -m 644 "$tmp/bundle/TUTU-LICENSE" "$tmp/bundle/TUTU-REVISION" /usr/local/share/echoguard/
 install -m 644 "$tmp/bundle/tutu-source.tar.gz" /usr/local/share/echoguard/
+
 if [[ -f "$tmp/bundle/TUTU-PATCHES" ]];then install -m 644 "$tmp/bundle/TUTU-PATCHES" /usr/local/share/echoguard/;fi
+
+# Install and repair the kernel-specific checksum module.
+checksum_fixup_ok=0
+
+if [[ "$install_private" == 1 ]];then
+ if install_checksum_fixup;then
+  checksum_fixup_ok=1
+ else
+  echo "WARNING: Tutu checksum fixup installation failed." >&2
+  echo "ICMP tunnels may experience checksum errors." >&2
+ fi
+else
+ echo "External Tutu backend retained; checksum module left unchanged."
+fi
+
 systemctl daemon-reload
+
 systemctl enable echoguard.service
 if ! systemctl restart echoguard.service;then
  if [[ "$backend_changed" == 1 ]];then
@@ -121,7 +244,13 @@ if ! systemctl restart echoguard.service;then
  if [[ -f /usr/local/sbin/echoguard.previous ]];then mv -f /usr/local/sbin/echoguard.previous /usr/local/sbin/echoguard;systemctl restart echoguard.service || true;fi
  echo "Service failed; inspect journalctl -u echoguard.service";exit 1
 fi
-echo "Installed successfully."
+echo "Installed successfif [[ "$checksum_fixup_ok" == 1 ]];then
+ echo "Checksum fixup: installed and active."
+else
+ echo "Checksum fixup: not verified; run echoguard doctor."
+fi
+
+echo "The daemon manages scoped per-tunnel UDP INPUT rules; no firewall rules are flushed, and no offloading or default route settings are changed by the installer."ully."
 echo "Checksum fixup is kernel-specific; run echoguard doctor. The daemon manages scoped per-tunnel UDP INPUT rules; no firewall rules are flushed, and no offloading or default route settings are changed by the installer."
 
 
