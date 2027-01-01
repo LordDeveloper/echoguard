@@ -60,3 +60,27 @@ func buttonPair(left,right string,index,w int)string{
  }
  return grey.Render("‹ ") + button(left,index==0,"213") + "  " + button(right,index==1,"117") + grey.Render(" ›")
 }
+
+// Render compact keycaps separately from their descriptions. Never truncate
+// a keycap or leave a broken label on narrow terminals.
+type keyHint struct{key,label string}
+var keycap=lipgloss.NewStyle().Foreground(lipgloss.Color("117")).Background(lipgloss.Color("236")).Bold(true)
+func keyHelp(w int,hints ...keyHint)string{
+ width:=func(compact bool)int{
+  n:=0
+  for i,h:=range hints{if i>0{n+=2};n+=lipgloss.Width(h.key);if !compact{n+=3+lipgloss.Width(h.label)}}
+  return n
+ }
+ compact:=width(false)>w
+ var b strings.Builder;used:=0
+ for _,h:=range hints{
+  key:=h.key;label:=""
+  if !compact{key=" "+key+" ";label=" "+h.label}
+  part:=lipgloss.Width(key)+lipgloss.Width(label);gap:=0;if used>0{gap=2}
+  if used+gap+part>w{break}
+  if gap>0{b.WriteString("  ")}
+  b.WriteString(keycap.Render(key));if label!=""{b.WriteString(grey.Render(label))}
+  used+=gap+part
+ }
+ return b.String()
+}

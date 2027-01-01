@@ -100,9 +100,9 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
   m.reload();return m.processReturned(v)
  case tea.KeyMsg:
   key:=v.String()
-  if key=="ctrl+c"{if m.Busy{return m,nil};return m,tea.Quit}
+  if key=="ctrl+c"&&m.Form==nil{if m.Busy{return m,nil};return m,tea.Quit}
   if m.Busy{return m,nil}
-  if tooSmall(m.Width,m.bodyHeight())&&key!="esc"&&!(m.Link!=nil&&(key=="p"||key=="P")){return m,nil}
+  if tooSmall(m.Width,m.bodyHeight())&&key!="esc"&&key!="ctrl+c"&&!(m.Link!=nil&&(key=="p"||key=="P")){return m,nil}
   if m.Form!=nil{
    next,_:=m.Form.Update(v);w:=next.(wizard)
    if w.cancelled||w.done{if w.cancelled{m.SecretLink=""};return m.finishForm(w)}
@@ -169,7 +169,7 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
 }
 func(m Model)View()string{
  header,h:=m.dashboard().layout(m.Width,m.Height)
- if tooSmall(m.Width,h){notice:=resizeNotice(m.Width);if m.Link!=nil{notice+="\n"+grey.Render(clipCell("P Print full link",contentWidth(m.Width)))};return header+notice};return header+m.bodyView(h)
+ if tooSmall(m.Width,h){notice:=resizeNotice(m.Width);if m.Link!=nil{notice+="\n"+keyHelp(contentWidth(m.Width),keyHint{"P","Print full link"})};return header+notice};return header+m.bodyView(h)
 }
 func(m Model)bodyView(h int)string{
  if m.Busy&&m.JoinStage>0{return m.joinView()}
@@ -209,7 +209,7 @@ func(m Model)bodyView(h int)string{
   }
  }
  if len(errLines)>0{b.WriteByte('\n');for _,line:=range errLines{b.WriteString(red.Render(line)+"\n")}}
- b.WriteString("\n"+grey.Render(clipCell("↑/↓ Move   Enter Select   Esc Back/Exit",w))+"\n")
+ b.WriteString("\n"+keyHelp(w,keyHint{"↑/↓","Move"},keyHint{"Enter","Select"},keyHint{"Esc","Back / Exit"})+"\n")
  return strings.TrimRight(b.String(),"\n")
 }
 func(m Model)confirmView()string{
@@ -218,7 +218,7 @@ func(m Model)confirmView()string{
  start:=m.ConfirmOffset;if max:=len(lines)-limit;start>max{start=max};if start<0{start=0};end:=start+limit;if end>len(lines){end=len(lines)}
  for _,line:=range lines[start:end]{b.WriteString(line+"\n")}
  b.WriteByte('\n');index:=0;if m.ConfirmYes{index=1};b.WriteString(buttonPair("Cancel","Confirm",index,w)+"\n")
- help:="←/→ Select   Enter Apply   Esc Cancel";if len(lines)>limit{help="↑/↓ Scroll   ←/→ Select   Enter Apply   Esc Cancel"};b.WriteString("\n"+grey.Render(clipCell(help,w)));return b.String()
+ hints:=[]keyHint{{"←/→","Select"},{"Enter","Apply"},{"Esc","Cancel"}};if len(lines)>limit{hints=append(hints,keyHint{"↑/↓","Scroll"})};b.WriteString("\n"+keyHelp(w,hints...));return b.String()
 }
 func (m Model) confirmLimit()int{if m.Height==0{return 100};n:=m.bodyHeight()-6;if n<1{n=1};return n}
 var ErrUpdated=errors.New("update completed; reopen menu")

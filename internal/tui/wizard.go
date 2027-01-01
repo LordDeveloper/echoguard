@@ -28,6 +28,7 @@ type wizard struct {
  step, cursor, width, height int
  input []rune
  pos int
+ selectAll bool
  err string
  done, cancelled bool
  prepare func(*wizard)
@@ -44,7 +45,7 @@ func binaryChoice(f field)bool{
 func (m *wizard) enterStep() {
  if m.prepare != nil { m.prepare(m) }
  f := m.fields[m.step]
- m.input = []rune(m.values[m.step]); m.pos=len(m.input); m.cursor=0; m.err=""
+ m.input = []rune(m.values[m.step]); m.pos=len(m.input); m.selectAll=false; m.cursor=0; m.err=""
  v:=m.values[m.step]; if v=="" {v=f.hint}
  for i,c:=range f.choices {if c.value==v {m.cursor=i;break}}
 }
@@ -59,7 +60,7 @@ func (m wizard) Update(msg tea.Msg)(tea.Model,tea.Cmd){
  case tea.WindowSizeMsg: m.width=v.Width;m.height=v.Height
  case tea.KeyMsg:
   f:=m.fields[m.step]
-  if v.Paste&&len(f.choices)==0{paste:=string(v.Runes);if f.invitation&&strings.HasPrefix(config.NormalizeJoin(paste),"echoguard://"){m.input=nil;m.pos=0};m.insertText(paste);return m,nil}
+  if v.Paste&&len(f.choices)==0{m.insertText(string(v.Runes),true);return m,nil}
   switch v.String(){
   case "ctrl+c":m.cancelled=true;return m,tea.Quit
   case "esc":
@@ -87,18 +88,19 @@ func (m wizard) Update(msg tea.Msg)(tea.Model,tea.Cmd){
     }
    } else {
     switch v.Type {
-    case tea.KeyUp:if f.invitation{m.pos-=contentWidth(m.width)-4;if m.pos<0{m.pos=0}}
-    case tea.KeyDown:if f.invitation{m.pos+=contentWidth(m.width)-4;if m.pos>len(m.input){m.pos=len(m.input)}}
-    case tea.KeyLeft:if m.pos>0 {m.pos--}
-    case tea.KeyRight:if m.pos<len(m.input){m.pos++}
-    case tea.KeyHome,tea.KeyCtrlA:m.pos=0
-    case tea.KeyEnd,tea.KeyCtrlE:m.pos=len(m.input)
-    case tea.KeyBackspace:if m.pos>0{m.input=append(m.input[:m.pos-1],m.input[m.pos:]...);m.pos--;m.err=""}
-    case tea.KeyDelete:if m.pos<len(m.input){m.input=append(m.input[:m.pos],m.input[m.pos+1:]...);m.err=""}
-    case tea.KeyCtrlU:m.input=nil;m.pos=0;m.err=""
+    case tea.KeyUp:if f.invitation{m.moveCursor(m.pos-contentWidth(m.width)+4)}
+    case tea.KeyDown:if f.invitation{m.moveCursor(m.pos+contentWidth(m.width)-4)}
+    case tea.KeyLeft:if m.selectAll{m.moveCursor(0)}else{m.moveCursor(m.pos-1)}
+    case tea.KeyRight:if m.selectAll{m.moveCursor(len(m.input))}else{m.moveCursor(m.pos+1)}
+    case tea.KeyHome:m.moveCursor(0)
+    case tea.KeyEnd,tea.KeyCtrlE:m.moveCursor(len(m.input))
+    case tea.KeyCtrlA:m.selectAll=len(m.input)>0;m.pos=len(m.input)
+    case tea.KeyBackspace,tea.KeyCtrlH:m.deleteText(true)
+    case tea.KeyDelete,tea.KeyCtrlD:m.deleteText(false)
+    case tea.KeyCtrlU:m.clearInput()
     case tea.KeyRunes,tea.KeySpace:
      r:=v.Runes;if v.Type==tea.KeySpace{r=[]rune{' '}}
-     m.insertText(string(r))
+     m.insertText(string(r),false)
     }
    }
   }
@@ -115,19 +117,19 @@ func (m wizard) bodyView()string{
  var b strings.Builder;w:=contentWidth(m.width)
  current,total:=m.stepNumbers();compactHeader(&b,w,fmt.Sprintf("%s   %d/%d",m.title,current,total))
  f:=m.fields[m.step];b.WriteString(cyan.Render(clipCell(f.title,w))+"\n")
- var errLines []string;if m.err!=""{errLines=wrapStatus([]string{m.err},w);if len(errLines)>2{errLines=errLines[:2]};if m.height>0&&m.height<8&&len(errLines)>1{errLines=errLines[:1]}}
+ var errLines []string;if m.err!=""{errLines=wrapStatus([]string{m.err},w);if len(errLines)>2{errLines=errLines[:2]};if m.height>0&&m.height<10&&len(errLines)>1{errLines=errLines[:1]}}
  if binaryChoice(f){b.WriteString(buttonPair(f.choices[0].label,f.choices[1].label,m.cursor,w)+"\n")}else if len(f.choices)>0{
   limit:=m.height-5-len(errLines);start,end:=window(len(f.choices),m.cursor,limit);if m.height==0{end=len(f.choices)}
   for i:=start;i<end;i++{menuLine(&b,f.choices[i].label,i==m.cursor,i,w)}
  }else{
   if f.hint!="" {b.WriteString(grey.Render(clipCell("Default: "+f.hint,w))+"\n")}
-  if m.height==0||m.height>=10+len(errLines){inputBox(&b,m.input,m.pos,w,1,"Type value")}else{
-   span:=w-3;if span<0{span=0};start:=m.pos-span;if start<0{start=0};end:=start+span;if end>len(m.input){end=len(m.input)};if end<m.pos{end=m.pos}
-   b.WriteString(cyan.Render(clipCell("  "+string(m.input[start:m.pos]),w-1))+selected.Render(" ")+cyan.Render(clipCell(string(m.input[m.pos:end]),w-(m.pos-start)-3))+"\n")
-  }
+  // Keep the rounded input visible even on short terminals.
+  available:=m.height-strings.Count(b.String(),"\n")-len(errLines)-1
+  if m.height>0&&available<3{writeInputLine(&b,m.input,m.pos,w,m.selectAll,"Type value")}else{inputBox(&b,m.input,m.pos,w,1,m.selectAll,"Type value")}
  }
  for _,line:=range errLines{b.WriteString(red.Render(line)+"\n")}
- help:="↑/↓ Select   Enter Continue   Esc Back";if len(f.choices)==0{help="Type value   Enter Continue   Esc Back"};if binaryChoice(f){help="←/→ Select   Enter Continue   Esc Back"};b.WriteString("\n"+grey.Render(clipCell(help,w)))
+ if m.height==0||strings.Count(b.String(),"\n")+1<m.height{b.WriteByte('\n')}
+ if len(f.choices)==0{b.WriteString(editorHelp(w,"Continue"))}else if binaryChoice(f){b.WriteString(keyHelp(w,keyHint{"←/→","Select"},keyHint{"Enter","Continue"},keyHint{"Esc","Back"}))}else{b.WriteString(keyHelp(w,keyHint{"↑/↓","Select"},keyHint{"Enter","Continue"},keyHint{"Esc","Back"}))}
  return b.String()
 }
 func runWizard(m wizard,dashboard ...Dashboard)([]string,error){
@@ -219,7 +221,7 @@ func (m linkView) visibleRows()int{
  h:=m.height;if m.dashboard!=nil{_,h=m.dashboard.layout(m.width,m.height)}
  // Page heading (2), instructions (1), count (1), footer (1).
  if h==0{return (len(m.link)+m.span()-1)/m.span()+1}
- rows:=h-5;if rows<1{rows=1};return rows
+ rows:=h-5;if m.notice!=""{rows--};if rows<1{rows=1};return rows
 }
 func (m linkView) maxOffset()int{
  total:=(len(m.link)+m.span()-1)/m.span()
@@ -256,7 +258,7 @@ func (m linkView) Update(msg tea.Msg)(tea.Model,tea.Cmd){
 func (m linkView) View()string{
  if m.dashboard==nil{return m.bodyView()}
  header,h:=m.dashboard.layout(m.width,m.height);m.height=h;m.dashboard=nil
- if tooSmall(m.width,h){return header+resizeNotice(m.width)+"\n"+grey.Render(clipCell("P Print full link",contentWidth(m.width)))};return header+m.bodyView()
+ if tooSmall(m.width,h){return header+resizeNotice(m.width)+"\n"+keyHelp(contentWidth(m.width),keyHint{"P","Print full link"})};return header+m.bodyView()
 }
 func (m linkView) bodyView()string{
  var b strings.Builder;w:=contentWidth(m.width);compactHeader(&b,w,"SetUp Link — "+m.name)
@@ -268,9 +270,8 @@ func (m linkView) bodyView()string{
  count:=fmt.Sprintf("Characters %d–%d / %d",start+1,end,len(m.link))
  if start==0&&end==len(m.link){count=fmt.Sprintf("Full link · %d characters",len(m.link))}
  b.WriteString(grey.Render(clipCell(count,w))+"\n")
- help:="P Print full line / exit   ↑/↓ Scroll   Esc Back"
- if m.notice!=""{help=m.notice+" | P Print"}
- b.WriteString(grey.Render(clipCell(help,w)));return b.String()
+ if m.notice!=""{b.WriteString(yellow.Render(clipCell(m.notice,w))+"\n")}
+ b.WriteString(keyHelp(w,keyHint{"P","Print link"},keyHint{"C","Copy"},keyHint{"↑/↓","Scroll"},keyHint{"Esc","Back"}));return b.String()
 }
 func ShowLink(name,link string,dashboard ...Dashboard)error{
  m:=linkView{name:name,link:link};if len(dashboard)>0{m.dashboard=&dashboard[0]}

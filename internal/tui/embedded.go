@@ -163,5 +163,5 @@ func (m Model) outputView()string{
  var b strings.Builder;w:=contentWidth(m.Width);compactHeader(&b,w,m.OutputTitle)
  lines:=m.outputLines();limit:=m.statusLimit();start:=m.OutputOffset
  if max:=len(lines)-limit;start>max{start=max};if start<0{start=0};end:=start+limit;if end>len(lines){end=len(lines)}
- writeLines(&b,lines[start:end]);b.WriteString("\n"+grey.Render(clipCell("↑/↓ Scroll   Enter / Esc Back",w)));return b.String()
+ writeLines(&b,lines[start:end]);b.WriteString("\n"+keyHelp(w,keyHint{"↑/↓","Scroll"},keyHint{"Enter","Back"},keyHint{"Esc","Back"}));return b.String()
 }

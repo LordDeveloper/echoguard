@@ -83,6 +83,6 @@ func (m Model) statusView()string{
  var b strings.Builder;w:=contentWidth(m.Width);compactHeader(&b,w,"Tunnel status — "+m.Name)
  rows:=m.statusLines(w);limit:=m.statusLimit();max:=len(rows)-limit;if max<0{max=0};start:=m.StatusOffset;if start>max{start=max};if start<0{start=0};end:=start+limit;if end>len(rows){end=len(rows)}
  writeLines(&b,rows[start:end])
- b.WriteString("\n"+grey.Render(clipCell(fmt.Sprintf("↑/↓ Scroll   Esc Back   Auto-refresh · %d/%d",end,len(rows)),w)))
+ b.WriteString("\n"+keyHelp(w,keyHint{"↑/↓","Scroll"},keyHint{"Esc","Back"},keyHint{fmt.Sprintf("%d/%d",end,len(rows)),"Auto-refresh"}))
  return b.String()
 }
