@@ -214,6 +214,7 @@ func Start(c config.Config,r Runner)(inst *Instance,err error) {
  if err=i.run("ip","link","set","dev",c.Name,"alias","echoguard:"+c.Name);err!=nil{return nil,err}
  if err=i.run("ip","-4","addr","add",c.Tunnel.LocalAddr,"dev",c.Name);err!=nil{return nil,err}
  if err=i.configureWG();err!=nil{return nil,err}
+ if err=i.setupWireGuardInput();err!=nil{return nil,err}
  if err=i.run("ip","link","set","dev",c.Name,"mtu",strconv.Itoa(c.Tunnel.MTU),"up");err!=nil{return nil,err}
  if err=i.setupMSS();err!=nil{return nil,err}
  for _,s:=range c.Routes{if err=i.owned("ip",[]string{"-4","route","add",s,"dev",c.Name},[]string{"-4","route","del",s,"dev",c.Name});err!=nil{return nil,err}}

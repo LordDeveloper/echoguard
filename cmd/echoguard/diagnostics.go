@@ -48,6 +48,10 @@ func diagnosticSections(name string)([]tui.DiagnosticSection,error){
   }
   sections=append(sections,sec)
  }
+ present,firewallErr:=engine.WireGuardInputInstalled(c,r)
+ firewallRows:=[]tui.DiagnosticRow{row("Device",c.Network.Interface,""),row("Source IPv4",c.Network.RemoteIP,""),row("Destination",fmt.Sprintf("%s:%d/udp",c.Network.LocalIP,c.Tunnel.Port),"")}
+ if firewallErr!=nil{firewallRows=append(firewallRows,row("Status","Check failed","203"),row("Details",firewallErr.Error(),"203"))}else if present{firewallRows=append(firewallRows,row("Status","Managed INPUT rule installed","42"),row("Scope","Independent nftables hooks may still block this traffic.","245"))}else if !c.Enabled{firewallRows=append(firewallRows,row("Status","Not installed (tunnel stopped)","245"))}else{firewallRows=append(firewallRows,row("Status","Missing — restart tunnel to reapply","203"))}
+ sections=append(sections,tui.DiagnosticSection{Title:"WireGuard input firewall",Rows:firewallRows})
  if limit,_:=config.MSSLimit(c.Tunnel.MTU,c.MSS);limit>0{
   out,e:=r.Run("nft","list","table","ip",engine.MSSTableName(c.Name))
   value,color:="Installed","42";if e!=nil{value,color="Unavailable","203";if strings.TrimSpace(out)==""{out=e.Error()}}

@@ -282,11 +282,17 @@ Upgrades preserve configuration and an existing shared Tutu installation. Native
 
 If joining on Linux 5.15 fails with `invalid indirect read from stack` during `bpf_map_update_elem`, update EchoGuard and check the backend path using `echoguard doctor`. If the configuration was already saved, restart the existing tunnel instead of creating or joining it again. The patch addresses the diagnosed padding issue, not every possible verifier or kernel capability error.
 
+### WireGuard input firewall
+
+Tutu reconstructs UDP packets before the host's INPUT filter. On both peers EchoGuard installs a scoped IPv4 `iptables` ACCEPT rule before bringing up WireGuard: physical interface, configured peer source IPv4, configured local IPv4, UDP destination port, and its own unique `echoguard-managed:<name>` comment. This is equivalent to permitting only the expected peer to reach the authenticated WireGuard listener. The daemon checks for the exact rule before inserting it, and removes only its owned rule on stop, deletion or rollback. Existing manually installed rules are not removed.
+
+Use **Diagnose → WireGuard input firewall** to check whether the rule is present. If a separate native nftables base chain, external policy, or firewall reload blocks traffic, a rule in iptables INPUT cannot override all such policies; apply the corresponding authorized exception there, or restart the tunnel if its managed rule was removed during a reload. Port-forwarded application listeners remain subject to the operator's firewall policy.
+
 ## Safety and limitations
 
 - Dedicated policy table per UDP port, full fwmark and destination match. No default route changes. Optional CIDR routes are checked for overlaps.
 - Tutu has a host-global role: client and server roles cannot be mixed on a single host. Initialization is only attempted when both TC hook sites are clear; conflicting existing peer UIDs and Tutu roles are rejected.
-- Existing unrelated routes, TC filters and peer UIDs are never deliberately replaced. Orderly shutdown removes owned resources; pre-existing shared Tutu programs and mappings are retained.
+- Existing unrelated routes, firewall rules, TC filters and peer UIDs are never deliberately replaced. Orderly shutdown removes owned resources; pre-existing shared Tutu programs and mappings are retained.
 - A killed daemon or kernel cleanup failure may leave stale resources requiring manual cleanup. No broad flushes are performed.
 - WireGuard configuration is staged in a mode-0600 temporary file in `/etc/wireguard` to accommodate AppArmor and removed after application. EchoGuard does not disable AppArmor or overwrite existing WireGuard configurations.
 - The optional kernel-specific Tutu checksum module is not bundled for every kernel. EchoGuard reports availability; it does not automatically modify NIC offloading or install DKMS.
@@ -306,7 +312,7 @@ Native GitHub release packages are built for the following Linux distributions:
 | Debian 12 | ✓ | ✓ |
 | Debian 13 | ✓ | ✓ |
 
-The installer requires root, systemd, apt, and a compatible Linux kernel with WireGuard and eBPF support. Check [Releases](https://github.com/LordDeveloper/echoguard/releases) for available assets; package availability is release-specific.
+The installer requires root, systemd, apt, iptables, and a compatible Linux kernel with WireGuard and eBPF support. Check [Releases](https://github.com/LordDeveloper/echoguard/releases) for available assets; package availability is release-specific.
 
 ## Buy me a coffee
 

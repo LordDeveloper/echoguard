@@ -21,7 +21,7 @@ esac
 # Never compile on the target server.
 install_deps() {
  apt-get update
- DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl tar wireguard-tools iproute2 ethtool nftables procps
+ DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl tar wireguard-tools iproute2 ethtool nftables iptables procps
 }
 if [[ -z "${ECHOGUARD_UPDATE_FROM:-}" ]];then install_deps;fi
 tmp="$(mktemp -d)"
@@ -122,7 +122,7 @@ if ! systemctl restart echoguard.service;then
  echo "Service failed; inspect journalctl -u echoguard.service";exit 1
 fi
 echo "Installed successfully."
-echo "Checksum fixup is kernel-specific; run echoguard doctor. No offload, firewall or default route settings were changed by the installer."
+echo "Checksum fixup is kernel-specific; run echoguard doctor. The daemon manages scoped per-tunnel UDP INPUT rules; no firewall rules are flushed, and no offloading or default route settings are changed by the installer."
 
 
 # New TUI updater re-executes the binary itself once its terminal is restored.

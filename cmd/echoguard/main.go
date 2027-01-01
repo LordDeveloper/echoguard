@@ -219,7 +219,7 @@ func diagnose(name string)error{
 }
 func doctor()error{
  fmt.Println("EchoGuard",version)
- for _,b:=range []string{"ip","wg","tuctl","tc","ss","ethtool","nft","sysctl","systemctl"}{p,e:=exec.LookPath(b);if b=="tuctl"{p,e=engine.TuctlPath()};if e!=nil{fmt.Println("MISSING",b)}else{fmt.Println("OK",b,p)}}
+ for _,b:=range []string{"ip","wg","tuctl","tc","ss","ethtool","nft","iptables","sysctl","systemctl"}{p,e:=exec.LookPath(b);if b=="tuctl"{p,e=engine.TuctlPath()};if e!=nil{fmt.Println("MISSING",b)}else{fmt.Println("OK",b,p)}}
  if _,e:=os.Stat("/sys/module/tutu_csum_fixup");e!=nil{fmt.Println("Checksum fixup module not loaded; check outbound ICMP checksum. Do not disable offloading on a production NIC without approval.")}else{fmt.Println("Checksum fixup module loaded")}
  _,_=fmt.Fprintln(os.Stdout,"Tutu/daemon status:")
  r:=engine.Exec{};s,e:=r.Run("tuctl","status");fmt.Print(s);if e!=nil{fmt.Println(e)};return show(false)
