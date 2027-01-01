@@ -40,13 +40,21 @@ var actions=[]item{
  {"Back",nil},
 }
 type tick time.Time
-type returned struct{err error; update bool}
-type Model struct{Cursor,Page,TunnelCursor,ActionCursor,Width,Height,StatusOffset,StatusBack int;Dir,Runtime,Version,Name string;States []engine.State;Err string; ConfirmTitle string; ConfirmArgs []string; ConfirmYes,Updated bool}
+type returned struct{err error; update bool; deleted string}
+type Model struct{Cursor,Page,TunnelCursor,ActionCursor,Width,Height,StatusOffset,StatusBack int;Dir,Runtime,Version,Name string;States []engine.State;Err string; ConfirmTitle string; ConfirmArgs []string; ConfirmYes,Updated bool; PendingDeletes map[string]bool}
 func refresh()tea.Cmd{return tea.Tick(time.Second,func(t time.Time)tea.Msg{return tick(t)})}
 func (m Model) Init()tea.Cmd{return refresh()}
 func (m *Model) reload(){
  previous:="";if m.TunnelCursor<len(m.States){previous=m.States[m.TunnelCursor].Name}
  m.States,_=engine.ReadStatus(m.Runtime)
+ // The daemon reconciles asynchronously. Hide a successfully removed config
+ // while its old runtime snapshot is being retired, but retain cleanup errors.
+ if len(m.PendingDeletes)>0{
+  for name:=range m.PendingDeletes{if _,e:=os.Stat(filepath.Join(m.Dir,name+".yaml"));!os.IsNotExist(e){delete(m.PendingDeletes,name)}}
+  filtered:=m.States[:0];pending:=map[string]bool{}
+  for _,s:=range m.States{if m.PendingDeletes[s.Name]&&!s.CleanupFailed{pending[s.Name]=true;continue};filtered=append(filtered,s)}
+  m.States=filtered;m.PendingDeletes=pending
+ }
  seen:=map[string]bool{};for _,s:=range m.States{seen[s.Name]=true}
  entries,_:=os.ReadDir(m.Dir)
  for _,ent:=range entries{
@@ -62,21 +70,36 @@ func (m *Model) reload(){
  if previous!=""{for n,s:=range m.States{if s.Name==previous{m.TunnelCursor=n;break}}}
 }
 func runCommand(args []string)tea.Cmd{
- return tea.ExecProcess(exec.Command(os.Args[0],args...),func(e error)tea.Msg{return returned{err:e,update:len(args)>0&&args[0]=="__update"}})
+ return tea.ExecProcess(exec.Command(os.Args[0],args...),func(e error)tea.Msg{
+  result:=returned{err:e,update:len(args)>0&&args[0]=="__update"}
+  if len(args)==4&&args[0]=="tunnel"&&args[1]=="delete"&&args[3]=="--yes"{result.deleted=args[2]}
+  return result
+ })
 }
 func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
  switch v:=msg.(type){
  case tea.WindowSizeMsg:m.Width=v.Width;m.Height=v.Height;return m,nil
  case tick:m.reload();return m,refresh()
- case returned:if v.update&&v.err==nil{m.Updated=true;return m,tea.Quit};if v.err!=nil{m.Err=v.err.Error()}else{m.Err=""};m.reload();return m,nil
+ case returned:
+  if v.update&&v.err==nil{m.Updated=true;return m,tea.Quit}
+  if v.err!=nil{m.Err=v.err.Error()}else{
+   m.Err=""
+   if v.deleted!=""{
+    if m.PendingDeletes==nil{m.PendingDeletes=map[string]bool{}}
+    m.PendingDeletes[v.deleted]=true
+    m.Page=1;m.Name="";m.ActionCursor=0;m.StatusOffset=0
+   }
+  }
+  m.reload();return m,nil
  case tea.KeyMsg:
   key:=v.String()
   if key=="ctrl+c"{return m,tea.Quit}
   if m.ConfirmTitle!=""{
    switch key{
-   case "esc","n","N":m.ConfirmTitle="";m.ConfirmArgs=nil;m.ConfirmYes=false
-   case "left","right","up","down","tab":m.ConfirmYes=!m.ConfirmYes
-   case "y","Y":args:=m.ConfirmArgs;m.ConfirmTitle="";m.ConfirmArgs=nil;m.ConfirmYes=false;return m,runCommand(args)
+   case "esc":m.ConfirmTitle="";m.ConfirmArgs=nil;m.ConfirmYes=false
+   case "left":m.ConfirmYes=false
+   case "right":m.ConfirmYes=true
+   case "tab":m.ConfirmYes=!m.ConfirmYes
    case "enter":args:=m.ConfirmArgs;yes:=m.ConfirmYes;m.ConfirmTitle="";m.ConfirmArgs=nil;m.ConfirmYes=false;if yes{return m,runCommand(args)}
    };return m,nil
   }
@@ -160,10 +183,10 @@ func(m Model)View()string{
  return b.String()
 }
 func(m Model)confirmView()string{
- var b strings.Builder;w:=contentWidth(m.Width);compactHeader(&b,w,"Confirm action (y/N)")
+ var b strings.Builder;w:=contentWidth(m.Width);compactHeader(&b,w,"Confirm action")
  for _,line:=range wrapStatus([]string{m.ConfirmTitle},w){b.WriteString(line+"\n")}
- b.WriteByte('\n');menuLine(&b,"No / Cancel",!m.ConfirmYes,0,w);menuLine(&b,"Yes / Continue",m.ConfirmYes,1,w)
- b.WriteString("\n"+grey.Render("Y/N   ↑/↓ Select   Enter Confirm   Esc Cancel"));return b.String()
+ b.WriteByte('\n');index:=0;if m.ConfirmYes{index=1};b.WriteString(buttonPair("Cancel","Confirm",index,w)+"\n")
+ b.WriteString("\n"+grey.Render(clipCell("←/→ Select   Enter Apply   Esc Cancel",w)));return b.String()
 }
 var ErrUpdated=errors.New("update completed; reopen menu")
 func Run(dir,runtime,version string)error{m:=Model{Dir:dir,Runtime:runtime,Version:version};m.reload();out,e:=tea.NewProgram(m,tea.WithAltScreen()).Run();if e!=nil{return e};if result,ok:=out.(Model);ok&&result.Updated{return ErrUpdated};return nil}

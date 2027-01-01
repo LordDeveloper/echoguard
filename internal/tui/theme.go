@@ -41,3 +41,22 @@ func rule(w int)string{if w<1{return ""};return yellow.Render(strings.Repeat("�
 func top(b *strings.Builder,w int){b.WriteString(logo(w)+"\n");b.WriteString(grey.Render("Kernel-based ICMP tunnel manager")+"\n"+rule(w)+"\n")}
 func window(total,cursor,limit int)(int,int){if limit<1{limit=1};start:=0;if cursor>=limit{start=cursor-limit+1};end:=start+limit;if end>total{end=total};return start,end}
 func fieldLine(title,value string)string{return fmt.Sprintf("%s  %s",grey.Render(title+":"),cyan.Render(value))}
+
+// Horizontal confirmation buttons share the same highlight as the menu, but
+// occupy only their own box rather than the whole terminal row.
+func buttonPair(left,right string,index,w int)string{
+ if w<18{
+  if index==0{return selected.Render(clipCell("[✓] "+left,w))}
+  return selected.Render(clipCell("[✓] "+right,w))
+ }
+ labelWidth:=(w-14)/2
+ natural:=lipgloss.Width(left);if n:=lipgloss.Width(right);n>natural{natural=n};if natural<labelWidth{labelWidth=natural}
+ if labelWidth<2{labelWidth=2}
+ button:=func(label string,active bool)string{
+  mark:="[ ] ";if active{mark="[✓] "}
+  label=mark+padCell(label,labelWidth)
+  if active{return selected.Render(label)}
+  return grey.Render(label)
+ }
+ return grey.Render("‹ ") + button(left,index==0) + "  " + button(right,index==1) + grey.Render(" ›")
+}

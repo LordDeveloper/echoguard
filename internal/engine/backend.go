@@ -190,7 +190,7 @@ func Start(c config.Config,r Runner)(inst *Instance,err error) {
  if c.Exit{if err=i.setupExit();err!=nil{return nil,err}}
  return i,nil
 }
-type State struct{ Name string `json:"name"`; Status string `json:"status"`; Role string `json:"role"`; Local string `json:"local"`; Remote string `json:"remote"`; Outer string `json:"outer"`; Port int `json:"port"`; UID int `json:"uid"`; MTU int `json:"mtu"`; Mappings int `json:"mappings"`; LastHandshake int64 `json:"last_handshake"`; RX uint64 `json:"rx"`; TX uint64 `json:"tx"`; Error string `json:"error,omitempty"`; LastError string `json:"last_error,omitempty"`; LastErrorAt int64 `json:"last_error_at,omitempty"` }
+type State struct{ Name string `json:"name"`; Status string `json:"status"`; Role string `json:"role"`; Local string `json:"local"`; Remote string `json:"remote"`; Outer string `json:"outer"`; Port int `json:"port"`; UID int `json:"uid"`; MTU int `json:"mtu"`; Mappings int `json:"mappings"`; LastHandshake int64 `json:"last_handshake"`; RX uint64 `json:"rx"`; TX uint64 `json:"tx"`; Error string `json:"error,omitempty"`; LastError string `json:"last_error,omitempty"`; LastErrorAt int64 `json:"last_error_at,omitempty"`; CleanupFailed bool `json:"cleanup_failed,omitempty"` }
 func(i *Instance) Status()State{
  c:=i.C;ms,_:=config.ParsePorts(c.Ports,c.Network.LocalIP)
  s:=State{Name:c.Name,Status:"running",Role:c.Role,Local:c.Tunnel.LocalAddr,Remote:c.Tunnel.RemoteAddr,Outer:c.Network.RemoteIP,Port:c.Tunnel.Port,UID:c.Tunnel.UID,MTU:c.Tunnel.MTU,Mappings:len(ms)}

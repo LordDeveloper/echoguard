@@ -32,6 +32,11 @@ type wizard struct {
 }
 var ErrCancelled = errors.New("cancelled")
 func (m wizard) Init() tea.Cmd { return nil }
+func binaryChoice(f field)bool{
+ if len(f.choices)!=2{return false}
+ a,b:=f.choices[0].value,f.choices[1].value
+ return (a=="yes"&&b=="no")||(a=="no"&&b=="yes")
+}
 func (m *wizard) enterStep() {
  if m.prepare != nil { m.prepare(m) }
  f := m.fields[m.step]
@@ -62,7 +67,11 @@ func (m wizard) Update(msg tea.Msg)(tea.Model,tea.Cmd){
    m.step++;m.enterStep()
   default:
    if len(f.choices)>0 {
-    switch v.String(){case "up","k":m.cursor=(m.cursor+len(f.choices)-1)%len(f.choices);case "down","j":m.cursor=(m.cursor+1)%len(f.choices)}
+    if binaryChoice(f){
+     switch v.String(){case "left":m.cursor=0;case "right":m.cursor=1;case "tab":m.cursor=1-m.cursor}
+    }else{
+     switch v.String(){case "up","k":m.cursor=(m.cursor+len(f.choices)-1)%len(f.choices);case "down","j":m.cursor=(m.cursor+1)%len(f.choices)}
+    }
    } else {
     switch v.Type {
     case tea.KeyLeft:if m.pos>0 {m.pos--}
@@ -85,7 +94,7 @@ func (m wizard) View()string{
  var b strings.Builder;w:=contentWidth(m.width)
  compactHeader(&b,w,fmt.Sprintf("%s   %d/%d",m.title,m.step+1,len(m.fields)))
  f:=m.fields[m.step];b.WriteString(f.title+"\n\n")
- if len(f.choices)>0{
+ if binaryChoice(f){b.WriteString(buttonPair(f.choices[0].label,f.choices[1].label,m.cursor,w)+"\n")}else if len(f.choices)>0{
   limit:=m.height-12;start,end:=window(len(f.choices),m.cursor,limit);if m.height==0{end=len(f.choices)}
   for i:=start;i<end;i++{menuLine(&b,f.choices[i].label,i==m.cursor,i,w)}
  }else{
@@ -94,7 +103,7 @@ func (m wizard) View()string{
   b.WriteString(cyan.Render("  "+string(m.input[start:m.pos]))+selected.Render(" ")+cyan.Render(string(m.input[m.pos:end]))+"\n")
  }
  if m.err!=""{b.WriteString("\n"+red.Render(m.err)+"\n")}
- b.WriteString("\n"+grey.Render("↑/↓ Select   Enter Continue   Esc Back   Ctrl+C Cancel"))
+ help:="↑/↓ Select   Enter Continue   Esc Back   Ctrl+C Cancel";if binaryChoice(f){help="←/→ Select   Enter Continue   Esc Back"};b.WriteString("\n"+grey.Render(clipCell(help,w)))
  return b.String()
 }
 func runWizard(m wizard)([]string,error){

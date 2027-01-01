@@ -34,7 +34,7 @@ To get or refresh an invitation: **Tunnel management → select tunnel → SetUp
 
 **Tunnel management → select tunnel → Status** displays the current status, actual daemon error, last recorded error and timestamp, endpoint details, last handshake, and byte counters. It refreshes automatically and can be scrolled. Running tunnels are green, waiting/stale/error/not-applied are red, and explicitly stopped tunnels are orange. Error history is retained in the root-owned state directory until tunnel deletion. The list shows runtime state, not just whether a config is enabled.
 
-Delete, Stop, Restart and Update actions require explicit confirmation (default No); delete can be confirmed using Y or the arrow-key dialog. Use `echoguard tunnel status blu` for JSON details or `echoguard status` for the overall list.
+Delete, Stop, Restart and Update actions require explicit confirmation (default No); use left/right to select Cancel or Confirm, then Enter. Use `echoguard tunnel status blu` for JSON details or `echoguard status` for the overall list.
 
 **Update EchoGuard** in the main menu checks the latest published release with the installer, verifies the release checksum and avoids installing the same or an older version. Installing a newer release restarts the EchoGuard service and briefly interrupts its managed tunnels. Existing config files and Tutu are retained. The installed menu reopens automatically in interactive terminals after installation or update. Set `ECHOGUARD_NO_MENU=1` for unattended installs.
 

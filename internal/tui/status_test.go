@@ -22,6 +22,8 @@ func TestConfirmationDefaultNo(t *testing.T){
  m:=Model{Page:2,Name:"blu",ConfirmTitle:"Delete?",ConfirmArgs:[]string{"tunnel","delete","blu","--yes"}}
  out,cmd:=m.Update(tea.KeyMsg{Type:tea.KeyEnter})
  if cmd!=nil||out.(Model).ConfirmTitle!=""{t.Fatal("default confirmation must cancel")}
- out,cmd=m.Update(tea.KeyMsg{Type:tea.KeyRunes,Runes:[]rune("y")})
- if cmd==nil||out.(Model).ConfirmTitle!=""{t.Fatal("explicit y must confirm")}
+ out,cmd=m.Update(tea.KeyMsg{Type:tea.KeyRight})
+ if cmd!=nil||!out.(Model).ConfirmYes{t.Fatal("right should select Confirm without executing")}
+ out,cmd=out.(Model).Update(tea.KeyMsg{Type:tea.KeyEnter})
+ if cmd==nil||out.(Model).ConfirmTitle!=""{t.Fatal("Enter must confirm the selected option")}
 }
