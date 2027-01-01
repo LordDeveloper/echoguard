@@ -124,6 +124,26 @@ func (i *Instance) setupRoute(r route)error {
  if e=i.owned("ip",append([]string{"-4","rule","add"},rule...),append([]string{"-4","rule","del"},rule...));e!=nil{return e}
  return nil
 }
+// wg may echo a rejected configuration line or key in stderr. Keep the actual
+// kernel/parser error, but never retain key material in status or journal.
+var wgKeyAssignment = regexp.MustCompile(`(?i)(privatekey|publickey|presharedkey)[ \t]*=[^\r\n]*`)
+var wgKeyToken = regexp.MustCompile(`[A-Za-z0-9+/_-]{43}=?`)
+func safeWGError(c config.Config, output string, err error) string {
+ message:=strings.TrimSpace(output)
+ if message==""&&err!=nil{message=err.Error()}
+ for _,key:=range []string{c.Security.PrivateKey,c.Security.PeerPublicKey,c.Security.PSK}{
+  if key==""{continue}
+  message=strings.ReplaceAll(message,key,"[redacted]")
+  unpadded:=strings.TrimRight(key,"=")
+  if unpadded!=""{message=strings.ReplaceAll(message,unpadded,"[redacted]")}
+ }
+ message=wgKeyAssignment.ReplaceAllString(message,"${1} = [redacted]")
+ message=wgKeyToken.ReplaceAllString(message,"[redacted]")
+ message=strings.Map(func(r rune)rune{if r=='\n'||r=='\t'{return r};if r<32||r==127||(r>=0x80&&r<=0x9f){return -1};return r},message)
+ if message==""{message="no diagnostic output"}
+ rr:=[]rune(message);if len(rr)>4096{message=string(rr[:4096])+"… (truncated)"}
+ return message
+}
 func (i *Instance) configureWG()error{
  c:=i.C;mark:=fmt.Sprintf("0x%x",0xec000000|c.Tunnel.Port)
  var text bytes.Buffer
@@ -133,7 +153,7 @@ func (i *Instance) configureWG()error{
  f,e:=os.CreateTemp("","echoguard-wg-");if e!=nil{return e};defer os.Remove(f.Name())
  if _,e=f.Write(text.Bytes());e!=nil{f.Close();return e};if e=f.Close();e!=nil{return e}
  // Never include config contents or keys in command arguments.
- if e=i.run("wg","setconf",c.Name,f.Name());e!=nil{return fmt.Errorf("wg setconf failed (configuration redacted)")}
+ if output,e:=i.R.Run("wg","setconf",c.Name,f.Name());e!=nil{return fmt.Errorf("wg setconf failed for %s: %s",c.Name,safeWGError(c,output,e))}
  return nil
 }
 // setupExit installs a dedicated IPv4 SNAT table. It cannot override a separate
