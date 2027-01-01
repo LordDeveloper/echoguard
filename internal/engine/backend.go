@@ -114,8 +114,10 @@ func (i *Instance) setupRoute(r route)error {
  rules,e:=i.R.Run("ip","-4","rule","show");if e!=nil{return e}
  if strings.Contains(rules,"lookup "+table)||strings.Contains(rules,"fwmark "+mark){return fmt.Errorf("policy routing collision for tunnel %s",c.Name)}
  args:=[]string{"-4","route","add",dest}
- if r.Gateway!=""{args=append(args,"via",r.Gateway,"onlink")}
- args=append(args,"dev",c.Network.Interface,"src",c.Network.LocalIP,"table",table)
+ if r.Gateway!=""{args=append(args,"via",r.Gateway)}
+ args=append(args,"dev",c.Network.Interface)
+ if r.Gateway!=""{args=append(args,"onlink")}
+ args=append(args,"src",c.Network.LocalIP,"table",table)
  if e=i.owned("ip",args,[]string{"-4","route","del",dest,"table",table});e!=nil{return e}
  rule:=[]string{"pref","10000","to",dest,"fwmark",mark+"/0xffffffff","lookup",table}
  if e=i.owned("ip",append([]string{"-4","rule","add"},rule...),append([]string{"-4","rule","del"},rule...));e!=nil{return e}
@@ -128,7 +130,7 @@ func (i *Instance) configureWG()error{
  for _,r:=range c.Routes{fmt.Fprintf(&text,", %s",r)}
  text.WriteString("\n");if c.Security.PSK!=""{fmt.Fprintf(&text,"PresharedKey = %s\n",c.Security.PSK)}
  if c.Role=="client"{fmt.Fprintf(&text,"Endpoint = %s:%d\nPersistentKeepalive = %d\n",c.Network.RemoteIP,c.Tunnel.Port,c.Tunnel.Keepalive)}
- f,e:=os.CreateTemp("/run","echoguard-wg-");if e!=nil{return e};defer os.Remove(f.Name())
+ f,e:=os.CreateTemp("","echoguard-wg-");if e!=nil{return e};defer os.Remove(f.Name())
  if _,e=f.Write(text.Bytes());e!=nil{f.Close();return e};if e=f.Close();e!=nil{return e}
  // Never include config contents or keys in command arguments.
  if e=i.run("wg","setconf",c.Name,f.Name());e!=nil{return fmt.Errorf("wg setconf failed (configuration redacted)")}
