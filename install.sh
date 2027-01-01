@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+REPO=LordDeveloper/echoguard
+VERSION="${ECHOGUARD_VERSION:-latest}"
+[[ $EUID -eq 0 ]] || { echo "Run as root"; exit 1; }
+case "$(uname -m)" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; *) echo "Unsupported CPU"; exit 1;; esac
+[[ "$VERSION" == latest || "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || { echo "Invalid version"; exit 1; }
+command -v systemctl >/dev/null || { echo "systemd required";exit 1; }
+command -v apt-get >/dev/null || { echo "This installer currently supports Debian/Ubuntu with apt.";exit 1; }
+# Never compile on the target server.
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl tar wireguard-tools iproute2 ethtool
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+name="echoguard-linux-$arch.tar.gz"
+if [[ "$VERSION" == latest ]];then base="https://github.com/$REPO/releases/latest/download";else base="https://github.com/$REPO/releases/download/$VERSION";fi
+curl -fLS --retry 3 "$base/$name" -o "$tmp/$name"
+curl -fLS --retry 3 "$base/$name.sha256" -o "$tmp/$name.sha256"
+(cd "$tmp";sha256sum --strict -c "$name.sha256")
+mkdir "$tmp/bundle"
+tar -xzf "$tmp/$name" -C "$tmp/bundle" --no-same-owner --no-same-permissions
+"$tmp/bundle/echoguard" --version
+if ! command -v tuctl >/dev/null;then
+ if ldd "$tmp/bundle/tuctl" 2>&1 | grep -q 'not found';then echo "Backend library/ABI mismatch; install compatible upstream tuctl before proceeding.";exit 1;fi
+ install -m 755 "$tmp/bundle/tuctl" /usr/local/sbin/tuctl
+fi
+install -d -m 700 /etc/echoguard /etc/echoguard/state /etc/echoguard/backups
+if [[ -f /usr/local/sbin/echoguard ]];then
+ install -m 755 /usr/local/sbin/echoguard /usr/local/sbin/echoguard.previous
+fi
+install -m 755 "$tmp/bundle/echoguard" /usr/local/sbin/echoguard.new
+mv -f /usr/local/sbin/echoguard.new /usr/local/sbin/echoguard
+install -m 644 "$tmp/bundle/echoguard.service" /etc/systemd/system/echoguard.service
+install -d -m 755 /usr/local/share/echoguard
+install -m 644 "$tmp/bundle/TUTU-LICENSE" "$tmp/bundle/TUTU-REVISION" /usr/local/share/echoguard/
+install -m 644 "$tmp/bundle/tutu-source.tar.gz" /usr/local/share/echoguard/
+systemctl daemon-reload
+systemctl enable echoguard.service
+if ! systemctl restart echoguard.service;then
+ if [[ -f /usr/local/sbin/echoguard.previous ]];then mv -f /usr/local/sbin/echoguard.previous /usr/local/sbin/echoguard;systemctl restart echoguard.service || true;fi
+ echo "Service failed; inspect journalctl -u echoguard.service";exit 1
+fi
+echo "Installed. Run: echoguard"
+echo "Checksum fixup is kernel-specific; run echoguard doctor. No offload, firewall or default route settings were changed by the installer."

@@ -1,0 +1,21 @@
+[Unit]
+Description=EchoGuard WireGuard + Tutu eBPF manager
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/echoguard daemon
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=45
+UMask=0077
+RuntimeDirectory=echoguard
+RuntimeDirectoryMode=0700
+LimitNOFILE=16384
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+[Install]
+WantedBy=multi-user.target

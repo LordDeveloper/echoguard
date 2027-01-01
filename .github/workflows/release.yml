@@ -1,0 +1,53 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache: false
+      - run: go mod tidy
+      - run: go test ./...
+      - run: |
+          mkdir -p bundle dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=${{ matrix.arch }} go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" -o bundle/echoguard ./cmd/echoguard
+          cp packaging/echoguard.service bundle/
+      - run: sudo apt-get update && sudo apt-get install -y clang llvm cmake libelf-dev libsodium-dev zlib1g-dev bison flex pkg-config gcc make
+      - run: bash scripts/build-backend.sh bundle
+      - run: |
+          artifact=echoguard-linux-${{ matrix.arch }}.tar.gz
+          tar -czf "dist/$artifact" -C bundle .
+          cd dist
+          sha256sum "$artifact" > "$artifact.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echoguard-${{ matrix.arch }}
+          path: dist/*
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --verify-tag --generate-notes --prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
