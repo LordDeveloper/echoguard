@@ -107,19 +107,20 @@ func setupLink(name string,pause bool)error{
 func join(args []string)error{
  var link string
  if len(args)==0{var e error;link,e=tui.PromptLink();if errors.Is(e,tui.ErrCancelled){return nil};if e!=nil{return e}}else if len(args)==1&&args[0]=="--stdin"{b,e:=io.ReadAll(io.LimitReader(os.Stdin,65537));if e!=nil{return e};link=strings.TrimSpace(string(b))}else if len(args)==1{link=args[0]}else{return errors.New("usage: echoguard join [--stdin]")}
- c,e:=config.DecodeJoin(link);if e!=nil{return e};if c.Exit{if len(args)!=0{return errors.New("join with Internet exit requires interactive Join tunnel confirmation")};answer,e:=tui.ConfirmExit();if errors.Is(e,tui.ErrCancelled){return nil};if e!=nil{return e};c.Exit=answer};if e=lockEdit(func()error{if e:=checkPairConflicts(c);e!=nil{return e};return config.Write(dir,c,true)});e!=nil{return e};fmt.Println("Joined",c.Name,"— daemon will apply the config");return nil
+ c,e:=config.DecodeJoin(link);if e!=nil{return e};if c.Exit{if len(args)!=0{return errors.New("join with Internet exit requires interactive Join tunnel confirmation")};answer,e:=tui.ConfirmExit();if errors.Is(e,tui.ErrCancelled){return nil};if e!=nil{return e};c.Exit=answer};return saveJoined(c)
 }
 func withName(args []string)(string,error){if len(args)==0{n:=ask("Tunnel name","");if n==""{return "",errors.New("name required")};return n,nil};if len(args)!=1{return "",errors.New("provide one tunnel name")};return args[0],nil}
 func tunnel(args []string)error{
- if len(args)==0{return errors.New("tunnel list|status|start|stop|restart|delete|edit|format|join-link|diagnose|exit")}
+ if len(args)==0{return errors.New("tunnel list|status|start|stop|restart|delete|edit|format|repair-interface|join-link|diagnose|exit")}
  cmd:=args[0];args=args[1:]
  switch cmd{
  case "list":return show(false)
- case "status","start","stop","restart","edit","format","delete","join-link","diagnose","exit":
+ case "status","start","stop","restart","edit","format","repair-interface","delete","join-link","diagnose","exit":
   if cmd=="delete"&&len(args)==2&&args[1]=="--yes"{p,e:=namePath(args[0]);if e!=nil{return e};return lockEdit(func()error{if e=os.Remove(p);e!=nil{return e};_ = os.Remove(filepath.Join(dir,"state",args[0]+".join"));_ = os.Remove(filepath.Join(dir,"state",args[0]+".error.json"));return nil})}
   name,e:=withName(args);if e!=nil{return e};p,e:=namePath(name);if e!=nil{return e}
   switch cmd{
   case "status":return tunnelStatus(name)
+  case "repair-interface":return repairInterface(name)
   case "format":return lockEdit(func()error{
    c,e:=read(name);if e!=nil{return e};b,e:=config.Format(c);if e!=nil{return e};old,e:=os.ReadFile(p);if e!=nil{return e}
    if bytes.Equal(old,b){fmt.Println("Configuration already formatted.");return nil}
@@ -171,7 +172,7 @@ func tunnelStatus(name string)error{
  if e==nil{for _,s:=range states{if s.Name==name{b,e:=json.MarshalIndent(s,"","  ");if e!=nil{return e};fmt.Println(string(b));return nil}}}
  c,e:=read(name);if e!=nil{return e}
  status:="not applied";if !c.Enabled{status="stopped"}
- s:=engine.State{Name:name,Status:status,Role:c.Role,Local:c.Tunnel.LocalAddr,Remote:c.Tunnel.RemoteAddr,Outer:c.Network.RemoteIP,UID:c.Tunnel.UID,Port:c.Tunnel.Port,MTU:c.Tunnel.MTU,Error:"No daemon runtime status available"}
+ s:=engine.State{Name:name,Status:status,Role:c.Role,Local:c.Tunnel.LocalAddr,Remote:c.Tunnel.RemoteAddr,Outer:c.Network.RemoteIP,LocalPublic:c.Network.LocalIP,PhysicalInterface:c.Network.Interface,UID:c.Tunnel.UID,Port:c.Tunnel.Port,MTU:c.Tunnel.MTU,Error:"No daemon runtime status available"}
  if b,e:=os.ReadFile(filepath.Join(dir,"state",name+".error.json"));e==nil{var h struct{Message string `json:"message"`;At int64 `json:"at"`};if json.Unmarshal(b,&h)==nil{s.LastError=h.Message;s.LastErrorAt=h.At}}
  b,e:=json.MarshalIndent(s,"","  ");if e!=nil{return e};fmt.Println(string(b));return nil
 }
@@ -228,8 +229,25 @@ func joinConfirmed()error{
  if e:=json.NewDecoder(io.LimitReader(os.Stdin,131072)).Decode(&req);e!=nil{return e}
  c,e:=config.DecodeJoin(req.Link);if e!=nil{return e}
  c.Exit=c.Exit&&req.Exit
- if e=lockEdit(func()error{if e:=checkPairConflicts(c);e!=nil{return e};return config.Write(dir,c,true)});e!=nil{return e}
- fmt.Println("Joined",c.Name,"— daemon will apply the config");return nil
+ return saveJoined(c)
+}
+func saveJoined(c config.Config)error{
+ if e:=root();e!=nil{return e}
+ resolved,e:=engine.ResolveJoinInterface(c,engine.Exec{});if e!=nil{return e}
+ if e=lockEdit(func()error{if e:=checkPairConflicts(resolved);e!=nil{return e};return config.Write(dir,resolved,true)});e!=nil{return e}
+ fmt.Printf("Joined %s — local IPv4 %s on %s; daemon will apply the config\n",resolved.Name,resolved.Network.LocalIP,resolved.Network.Interface)
+ return nil
+}
+func repairInterface(name string)error{
+ return lockEdit(func()error{
+  c,e:=read(name);if e!=nil{return e}
+  if c.Role!="server"{return errors.New("Repair interface is only for the joining server B")}
+  resolved,e:=engine.ResolveJoinInterface(c,engine.Exec{});if e!=nil{return e}
+  if resolved.Network.Interface==c.Network.Interface{fmt.Printf("Interface %s already matches local IPv4 %s and peer route. No changes made.\n",c.Network.Interface,c.Network.LocalIP);return nil}
+  if e=config.Write(dir,resolved,false);e!=nil{return e}
+  fmt.Printf("Updated %s: %s → %s (local IPv4 %s unchanged). Daemon will reapply the tunnel.\n",name,c.Network.Interface,resolved.Network.Interface,c.Network.LocalIP)
+  return nil
+ })
 }
 func setExitNoninteractive(name,value string)error{
  if value!="yes"&&value!="no"{return errors.New("invalid exit selection")}

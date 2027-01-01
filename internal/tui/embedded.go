@@ -65,7 +65,7 @@ func (m Model) activate(args []string)(Model,tea.Cmd){
   if len(args)>=3{
    switch args[1]{
    case "edit":return m,runCommand(args) // external editor needs an actual terminal
-   case "diagnose":return m.launch(args,"","output")
+   case "diagnose","repair-interface":return m.launch(args,"","output")
    case "exit":
     c,e:=config.Read(filepath.Join(m.Dir,args[2]+".yaml"));if e!=nil{m.Err=e.Error();return m,nil}
     hint:="no";if c.Exit{hint="yes"}

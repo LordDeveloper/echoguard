@@ -66,7 +66,7 @@ func statusTable(s engine.State,found bool,w int) []string{
  if last==s.Error&&s.Error!=""{last="Same as current error";lastColor="245"}
  at:="—";if s.LastErrorAt>0{at=time.Unix(s.LastErrorAt,0).Format("2006-01-02 15:04:05 MST")}
  diagnostics:=[]tableRow{{"Current error",current,currentColor},{"Last error",last,lastColor},{"Recorded at",at,""}}
- connection:=[]tableRow{{"Local address",s.Local,""},{"Remote address",s.Remote,""},{"Public peer",s.Outer,""},{"UID",fmt.Sprint(s.UID),""},{"UDP port",fmt.Sprint(s.Port),""},{"MTU",fmt.Sprint(s.MTU),""},{"Port mappings",fmt.Sprint(s.Mappings),""}}
+ connection:=[]tableRow{{"Local address",s.Local,""},{"Remote address",s.Remote,""},{"Local public IP",s.LocalPublic,""},{"Physical device",s.PhysicalInterface,""},{"Public peer",s.Outer,""},{"UID",fmt.Sprint(s.UID),""},{"UDP port",fmt.Sprint(s.Port),""},{"MTU",fmt.Sprint(s.MTU),""},{"Port mappings",fmt.Sprint(s.Mappings),""}}
  traffic:=[]tableRow{{"Last handshake",handshake,""},{"RX",fmt.Sprintf("%s (%d bytes)",bytesLabel(s.RX),s.RX),"42"},{"TX",fmt.Sprintf("%s (%d bytes)",bytesLabel(s.TX),s.TX),"117"}}
  var lines []string
  sections:=[]struct{title string;rows []tableRow}{{"Overview",overview},{"Diagnostics",diagnostics},{"Connection",connection},{"Traffic",traffic}}

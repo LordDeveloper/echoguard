@@ -31,6 +31,7 @@ var actions=[]item{
  {"Status",nil},
  {"SetUp Link",[]string{"__setup-link"}},
  {"Edit configuration",[]string{"tunnel","edit"}},
+ {"Repair B interface",[]string{"tunnel","repair-interface"}},
  {"Start",[]string{"tunnel","start"}},
  {"Stop",[]string{"tunnel","stop"}},
  {"Restart",[]string{"tunnel","restart"}},
@@ -61,7 +62,7 @@ func (m *Model) reload(){
   if ent.IsDir()||!strings.HasSuffix(ent.Name(),".yaml"){continue}
   name:=strings.TrimSuffix(ent.Name(),".yaml");if name=="config"||!config.NameRE.MatchString(name)||seen[name]{continue}
   s:=engine.State{Name:name,Status:"not applied"}
-  if c,e:=config.Read(filepath.Join(m.Dir,ent.Name()));e==nil{s.Role=c.Role;s.Local=c.Tunnel.LocalAddr;s.Remote=c.Tunnel.RemoteAddr;s.Outer=c.Network.RemoteIP;s.UID=c.Tunnel.UID;s.Port=c.Tunnel.Port;s.MTU=c.Tunnel.MTU;s.Mappings=len(c.Ports);if !c.Enabled{s.Status="stopped"}else{s.Error="Configuration saved, but no runtime status is available yet."}}else{s.Status="invalid";s.Error=e.Error()}
+  if c,e:=config.Read(filepath.Join(m.Dir,ent.Name()));e==nil{s.Role=c.Role;s.Local=c.Tunnel.LocalAddr;s.Remote=c.Tunnel.RemoteAddr;s.Outer=c.Network.RemoteIP;s.LocalPublic=c.Network.LocalIP;s.PhysicalInterface=c.Network.Interface;s.UID=c.Tunnel.UID;s.Port=c.Tunnel.Port;s.MTU=c.Tunnel.MTU;s.Mappings=len(c.Ports);if !c.Enabled{s.Status="stopped"}else{s.Error="Configuration saved, but no runtime status is available yet."}}else{s.Status="invalid";s.Error=e.Error()}
   if b,e:=os.ReadFile(filepath.Join(m.Dir,"state",name+".error.json"));e==nil{var h struct{Message string `json:"message"`;At int64 `json:"at"`};if json.Unmarshal(b,&h)==nil{s.LastError=h.Message;s.LastErrorAt=h.At}}
   m.States=append(m.States,s)
  }
@@ -145,6 +146,7 @@ func (m Model) Update(msg tea.Msg)(tea.Model,tea.Cmd){
      case "Delete":m.ConfirmTitle="Delete tunnel "+m.Name+" and its saved configuration?";args=append(args,"--yes")
      case "Stop":m.ConfirmTitle="Stop tunnel "+m.Name+"?"
      case "Restart":m.ConfirmTitle="Restart tunnel "+m.Name+"?"
+     case "Repair B interface":m.ConfirmTitle="Detect the interface on B and reapply "+m.Name+" if it needs correction?"
      }
      if m.ConfirmTitle!=""{m.ConfirmArgs=args;m.ConfirmYes=false;return m,nil}
      return m.activate(args)

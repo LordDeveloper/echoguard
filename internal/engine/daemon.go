@@ -90,7 +90,7 @@ func(d *Daemon) status(){
   var s State
   if r.inst!=nil{s=r.inst.Status()}else{
    c:=r.attempted
-   s=State{Name:name,Status:"stopped",Role:c.Role,Local:c.Tunnel.LocalAddr,Remote:c.Tunnel.RemoteAddr,Outer:c.Network.RemoteIP,Port:c.Tunnel.Port,UID:c.Tunnel.UID,MTU:c.Tunnel.MTU,Mappings:len(c.Ports)}
+   s=State{Name:name,Status:"stopped",Role:c.Role,Local:c.Tunnel.LocalAddr,Remote:c.Tunnel.RemoteAddr,Outer:c.Network.RemoteIP,LocalPublic:c.Network.LocalIP,PhysicalInterface:c.Network.Interface,Port:c.Tunnel.Port,UID:c.Tunnel.UID,MTU:c.Tunnel.MTU,Mappings:len(c.Ports)}
   }
   if r.err!=""{if s.Error!=""{s.Error=r.err+"; "+s.Error}else{s.Error=r.err};if r.inst==nil{s.Status="error"}}
   s.CleanupFailed=r.deleted

@@ -134,7 +134,7 @@ func newCreateWizard(def config.Suggestions, hint func(string,string)string)(wiz
   {title:"Server B public IPv4",validate:validIP},
   {title:"Server A physical interface",hint:device,choices:devices},
   {title:"Server A source IPv4",validate:validIP},
-  {title:"Server B physical interface",hint:"eth0",validate:validName},
+  {title:"Server B interface hint (auto-detected at join)",hint:"eth0",validate:validName},
   {title:"Tunnel subnet (IPv4 /30 or /31)",hint:netip.MustParsePrefix(def.LocalAddr).Masked().String(),validate:func(s string)error{_,_,e:=config.SubnetPair(s);return e}},
   {title:"ICMP UID",hint:strconv.Itoa(def.UID),validate:number(1,255)},
   {title:"WireGuard UDP port",hint:strconv.Itoa(def.Port),validate:number(1,65535)},
